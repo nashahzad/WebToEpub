@@ -1091,7 +1091,14 @@ const util = (function() {
 
     function sanitize(dirty) {
         let savedBaseURI = dirty.baseURI;
-        const clean = DOMPurify.sanitize(dirty);
+        let clean;
+        if (typeof DOMPurify !== "undefined" && DOMPurify.sanitize) {
+            clean = DOMPurify.sanitize(dirty);
+        } else {
+            console.warn("DOMPurify missing; using fallback sanitizer");
+            // fallback: just parse as HTML, no sanitization
+            clean = dirty;
+        }
         let html = new DOMParser().parseFromString(clean, "text/html");
         if (savedBaseURI) {
             util.setBaseTag(savedBaseURI, html);

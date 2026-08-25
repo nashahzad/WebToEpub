@@ -1,7 +1,18 @@
 /*
   Functions for packing an EPUB file
 */
+
 "use strict";
+
+// Ensure zip.js is loaded and available
+if (typeof zip === "undefined" && typeof window !== "undefined" && window.zip) {
+    var zip = window.zip;
+}
+
+// Runtime check for zip.js
+if (typeof zip === "undefined" || typeof zip.BlobWriter === "undefined") {
+    throw new Error("zip.js is not loaded or zip.BlobWriter is undefined. Please ensure @zip.js/zip.js/dist/zip-no-worker.min.js is loaded BEFORE EpubPacker.js in your extension's HTML.");
+}
 
 /*
     For our purposes, an EPUB only contains two types of content file: XHTML and image.

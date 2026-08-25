@@ -12,8 +12,13 @@ class GlobalNovelpiaParser extends Parser {
         const rows = 9999;
         const sort = "ASC";
         const regex = /\/novel\/(\d+)/;
-        const novelId = dom.baseURI.match(regex)?.[0].slice(7);
+        const novelIdMatch = dom.baseURI.match(regex);
+        if (!novelIdMatch) {
+            throw new Error("GlobalNovelpiaParser: could not extract novel id from URL: " + dom.baseURI);
+        }
+        const novelId = novelIdMatch[1];
         const apiUrl = `https://api-global.novelpia.com/v1/novel/episode/cursor-list?novel_no=${novelId}&rows=${rows}&sort=${sort}`;
+        console.log("GlobalNovelpiaParser.getChapterUrls", { novelId, apiUrl });
         try {
             const response = (await HttpClient.fetchJson(apiUrl)).json;
             const data = response.result.list;
@@ -24,6 +29,7 @@ class GlobalNovelpiaParser extends Parser {
                 };
             });
         } catch (error) {
+            console.error("GlobalNovelpiaParser.getChapterUrls error", error);
             ErrorLog.showErrorMessage(error);
         }
     }
@@ -63,19 +69,34 @@ class GlobalNovelpiaParser extends Parser {
     }
 
     async fetchChapter(url) {
+        console.log("GlobalNovelpiaParser.fetchChapter start", url);
         let dom = (await HttpClient.fetchHtml(url)).responseXML;
+        console.log("GlobalNovelpiaParser.fetchChapter fetched DOM", url, dom.documentElement.nodeName);
         let chapNumber = dom.querySelector("span.in-chapter-number")?.textContent;
         let chapTitle = dom.querySelector("span.in-chapter-title")?.textContent;
+        console.log("GlobalNovelpiaParser.fetchChapter chapter metadata", { chapNumber, chapTitle });
         let token = this.findChapterContentToken(dom);
         let contentUrl = `https://api-global.novelpia.com/v1/novel/episode/content?_t=${token}`;
+        console.log("GlobalNovelpiaParser.fetchChapter content URL", contentUrl);
         let contentJson = (await HttpClient.fetchJson(contentUrl)).json;
+        console.log("GlobalNovelpiaParser.fetchChapter content JSON received", contentJson?.result?.data ? true : false);
         return this.jsonToHtml(url, contentJson.result.data, chapNumber + " - " + chapTitle);
     }
 
     findChapterContentToken(dom) {
         let regex = new RegExp("eyJhb[^\"]*");
-        let getToken = dom.querySelector("script#__NUXT_DATA__")?.outerHTML;
-        let chapToken = getToken?.match(regex);
+        let scriptHtml = dom.querySelector("script#__NUXT_DATA__")?.outerHTML;
+        if (!scriptHtml) {
+            let matchingScript = [...dom.querySelectorAll("script")].find(script => regex.test(script.outerHTML));
+            scriptHtml = matchingScript?.outerHTML;
+        }
+        let tokenMatch = scriptHtml?.match(regex);
+        let chapToken = tokenMatch?.[0];
+        if (!chapToken) {
+            console.error("GlobalNovelpiaParser.findChapterContentToken failed", { scriptHtml });
+            throw new Error("GlobalNovelpiaParser: could not find chapter content token");
+        }
+        console.log("GlobalNovelpiaParser.findChapterContentToken token", chapToken.substring(0, 32) + "...");
         return chapToken;
     }
 
@@ -102,7 +123,10 @@ class GlobalNovelpiaParser extends Parser {
     }
 
     cleanInformationNode(node) {
-        util.removeChildElementsMatchingSelector(node, "button");
+        // Only remove children if node is an Element (supports querySelectorAll)
+        if (node && typeof node.querySelectorAll === 'function') {
+            util.removeChildElementsMatchingSelector(node, "button");
+        }
         return node;
     }
 }
