@@ -508,7 +508,8 @@ class ImageCollector {
     */
     initialUrlToTry(imageInfo) {
         let urlToTry = imageInfo.sourceUrl;
-        if (!util.isNullOrEmpty(imageInfo.wrappingUrl) 
+        if (!util.isNullOrEmpty(imageInfo.wrappingUrl)
+            && ImageCollector.isFetchableUrl(imageInfo.wrappingUrl)
             && !ImageCollector.urlHasFragment(imageInfo.wrappingUrl)) {
             urlToTry = imageInfo.wrappingUrl;
         }
@@ -522,11 +523,26 @@ class ImageCollector {
             return false;
         }
     }
-    
+
+    // links wrapping images can be things like "javascript:void(0)" that
+    // aren't actually fetchable URLs
+    static isFetchableUrl(url) {
+        try {
+            return ["http:", "https:"].includes(new URL(url).protocol);
+        } catch (error) {
+            return false;
+        }
+    }
+
     static removeSizeParamsFromWordPressQuery(originalUrl) {
-        let url = new URL(originalUrl);
+        let url;
+        try {
+            url = new URL(originalUrl);
+        } catch (error) {
+            return originalUrl;
+        }
         let searchParams = url.searchParams;
-        if (!util.isNullOrEmpty(searchParams.toString()) && 
+        if (!util.isNullOrEmpty(searchParams.toString()) &&
             ImageCollector.isWordPressHostedFile(url.hostname) ) {
             ImageCollector.removeSizeParamsFromSearch(searchParams);
             return url.toString();
