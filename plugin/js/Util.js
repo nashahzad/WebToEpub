@@ -1080,6 +1080,12 @@ const util = (function() {
         if (retval) retval = retval[0];
         return retval;
     }
+
+    // Raster formats are already compressed; deflating them again only costs CPU.
+    function isPrecompressedImageFileName(fileName) {
+        return /\.(jpe?g|png|gif|webp|avif)$/i.test(fileName);
+    }
+
     function detectMimeType(b64) {
         let b64b = atob(b64);
         for (var s in MIME_TYPE_SIGNATURES) {
@@ -1290,6 +1296,7 @@ const util = (function() {
         replaceSemanticInlineStylesWithTags: replaceSemanticInlineStylesWithTags,
         wrapInnerContentInTag: wrapInnerContentInTag,
         getDefaultExtensionByMime: getDefaultExtensionByMime,
+        isPrecompressedImageFileName: isPrecompressedImageFileName,
         detectMimeType: detectMimeType
     };
 })();

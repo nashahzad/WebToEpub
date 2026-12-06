@@ -207,8 +207,10 @@ class ImageInfo extends EpubItem { // eslint-disable-line no-unused-vars
     }
 
     packInEpub(zipWriter) {
-        zipWriter.add(this.getZipHref(),
-            new zip.BlobReader(new Blob([this.arraybuffer])));
+        let zipHref = this.getZipHref();
+        let options = util.isPrecompressedImageFileName(zipHref) ? {compressionMethod: 0} : undefined;
+        zipWriter.add(zipHref,
+            new zip.BlobReader(new Blob([this.arraybuffer])), options);
     }
 
     findImageSuffix(wrappingUrl) {
