@@ -80,7 +80,37 @@ class GlobalNovelpiaParser extends Parser {
         console.log("GlobalNovelpiaParser.fetchChapter content URL", contentUrl);
         let contentJson = (await HttpClient.fetchJson(contentUrl)).json;
         console.log("GlobalNovelpiaParser.fetchChapter content JSON received", contentJson?.result?.data ? true : false);
-        return this.jsonToHtml(url, contentJson.result.data, chapNumber + " - " + chapTitle);
+        let signedKey = GlobalNovelpiaParser.findSignedKey(dom);
+        return this.jsonToHtml(url, contentJson.result.data, chapNumber + " - " + chapTitle, signedKey);
+    }
+
+    // Images on pv-gn.novelpia.com are CloudFront-signed. The viewer page's
+    // __NUXT_DATA__ (devalue format: object values are indexes into the array)
+    // carries the signature, which the site JS copies into cookies.
+    static findSignedKey(dom) {
+        try {
+            let data = JSON.parse(dom.querySelector("script#__NUXT_DATA__")?.textContent);
+            let holder = data.find(item => item?.["CloudFront-Policy"] !== undefined);
+            let key = {
+                Policy: data[holder["CloudFront-Policy"]],
+                Signature: data[holder["CloudFront-Signature"]],
+                "Key-Pair-Id": data[holder["CloudFront-Key-Pair-Id"]]
+            };
+            return Object.values(key).every(v => typeof v === "string" && v !== "") ? key : null;
+        } catch {
+            return null;
+        }
+    }
+
+    static signImageUrls(html, signedKey) {
+        if (!signedKey) {
+            return html;
+        }
+        let query = Object.entries(signedKey)
+            .map(([name, value]) => name + "=" + encodeURIComponent(value))
+            .join("&amp;");
+        return html.replace(/(?:https:)?\/\/pv-gn\.novelpia\.com\/[^\s"'<>?]+/g,
+            imageUrl => (imageUrl.startsWith("//") ? "https:" : "") + imageUrl + "?" + query);
     }
 
     findChapterContentToken(dom) {
@@ -100,7 +130,7 @@ class GlobalNovelpiaParser extends Parser {
         return chapToken;
     }
 
-    jsonToHtml(pageUrl, data, title) {
+    jsonToHtml(pageUrl, data, title, signedKey) {
         let newDoc = Parser.makeEmptyDocForContent(pageUrl);
         let header = newDoc.dom.createElement("h1");
         header.textContent = title;
@@ -108,7 +138,8 @@ class GlobalNovelpiaParser extends Parser {
         let fragments = Object.keys(data)
             .filter(k => k.startsWith("epi_content"))
             .map(k => data[k]);
-        let content = util.sanitize("<div>" + fragments.join("") + "</div>");
+        let html = GlobalNovelpiaParser.signImageUrls(fragments.join(""), signedKey);
+        let content = util.sanitize("<div>" + html + "</div>");
         util.moveChildElements(content.body, newDoc.content);
         return newDoc.dom;
     }

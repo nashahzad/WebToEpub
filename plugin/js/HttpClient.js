@@ -148,43 +148,6 @@ class FetchImageErrorHandler extends FetchErrorHandler { // eslint-disable-line 
     getCancelButtonText() {
         return UIText.Common.skip;
     }
-
-    async onResponseError(url, wrapOptions, response, errorMessage) {
-        // Only automate workaround for 403 errors
-        if (response && response.status === 403 && this.parentPageUrl) {
-            try {
-                // Open the parent page (viewer) in a new tab
-                let tabApi = (typeof chrome !== 'undefined' && chrome.tabs) ? chrome.tabs : (typeof browser !== 'undefined' && browser.tabs ? browser.tabs : null);
-                if (tabApi) {
-                    // Open the viewer page in a new tab
-                    let tab = await new Promise((resolve, reject) => {
-                        tabApi.create({ url: this.parentPageUrl, active: false }, resolve);
-                    });
-                    // Wait for a few seconds to let Cloudflare set cookies (adjust as needed)
-                    await util.sleep(4000);
-                    // Close the tab
-                    if (tab && tab.id !== undefined) {
-                        await new Promise((resolve, reject) => {
-                            tabApi.remove(tab.id, resolve);
-                        });
-                    }
-                } else {
-                    // Fallback: open in window (less ideal)
-                    window.open(this.parentPageUrl, '_blank');
-                    await util.sleep(4000);
-                }
-            } catch (e) {
-                console.warn('Automated 403 workaround failed:', e);
-            }
-            // Retry the image fetch after workaround
-            if (!wrapOptions.retry) {
-                wrapOptions.retry = { retryDelay: [], promptUser: false };
-            }
-            return HttpClient.wrapFetchImpl(url, wrapOptions);
-        }
-        // Fallback to default handler for other errors
-        return super.onResponseError(url, wrapOptions, response, errorMessage);
-    }
 }
 
 class HttpClient {
