@@ -154,7 +154,9 @@ var main = (function() {
             }
         }
 
-        ChapterUrlsUI.limitNumOfChapterS(userPreferences.maxChaptersPerEpub.value);
+        if (!libclick.selection) {
+            ChapterUrlsUI.limitNumOfChapterS(userPreferences.maxChaptersPerEpub.value);
+        }
         ChapterUrlsUI.resetDownloadStateImages();
         ErrorLog.clearHistory();
         window.workInProgress = true;
@@ -162,6 +164,10 @@ var main = (function() {
         replaceLibAddToLibrary();
         parser.onStartCollecting();
         await parser.fetchContent();
+        if (libclick.selection && (util.getSleepController().signal.aborted ||
+            libclick.selection.chapters.some(c => libclick.selection.urls.has(c.sourceUrl) && (c.error || !c.isIncludeable)))) {
+            throw new Error("Chapter update incomplete. The saved book was left unchanged.");
+        }
         let content = await packEpub(metaInfo);
         // Enable button here.  If user cancels save dialog
         // the promise never returns
@@ -172,12 +178,14 @@ var main = (function() {
         let backgroundDownload = userPreferences.noDownloadPopup.value;
         let fileName = Download.CustomFilename();
         if ("yes" == libclick.dataset.libclick || util.getSleepController().signal.aborted) {
-            await library.LibAddToLibrary(content, fileName, document.getElementById("startingUrlInput").value, overwriteExisting, backgroundDownload);
+            await library.LibAddToLibrary(content, fileName, document.getElementById("startingUrlInput").value, overwriteExisting, backgroundDownload, libclick.selection);
         } else {
             await Download.save(content, fileName, overwriteExisting, backgroundDownload);
         }
         try {
-            parser.updateReadingList();
+            if (!libclick.selection) {
+                parser.updateReadingList();
+            }
             if (util.getSleepController().signal.aborted) {
                 util.resetSleepController();
                 resetUI();

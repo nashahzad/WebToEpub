@@ -322,3 +322,20 @@ button {
     #sbFilters input[type=text], #sbFilters input[type=url], #sbFilters textarea, #sbFilters select {
         width: calc(100% - 15px);
     }
+
+dialog.libraryPicker {
+    width: min(40rem, 85vw);
+    border: 1px solid GrayText;
+    border-radius: 0.6rem;
+    color: CanvasText;
+    background: Canvas;
+    color-scheme: light dark;
+}
+.libraryPicker::backdrop { background: #0008; }
+.libraryPicker fieldset { min-width: 0; margin-bottom: 0.75rem; }
+.libraryPicker label { display: flex; gap: 0.5rem; align-items: center; padding: 0.35rem; }
+.libraryPicker select { min-width: 0; width: 75%; margin-left: auto; }
+.libraryPicker .chapterChoices { max-height: 38vh; overflow: auto; }
+.libraryPicker .chapterChoices label:has(:checked) { background: #518bdf30; }
+.libraryPicker .chapterChoices span:last-child { margin-left: auto; font-weight: bold; }
+.libraryPicker form > div { display: flex; justify-content: flex-end; gap: 0.5rem; }

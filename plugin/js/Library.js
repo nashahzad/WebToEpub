@@ -13,7 +13,7 @@ class Library { // eslint-disable-line no-unused-vars
         Library.userPreferences = userPreferences;
     }
     
-    async LibAddToLibrary(AddEpub, fileName, startingUrlInput, overwriteExisting, backgroundDownload) {
+    async LibAddToLibrary(AddEpub, fileName, startingUrlInput, overwriteExisting, backgroundDownload, selection) {
         Library.LibShowLoadingText();
         Library.userPreferences.readingList.addEpub(document.getElementById("startingUrlInput").value);
         let CurrentLibStoryIds = await Library.LibGetStorageIDs();
@@ -26,6 +26,9 @@ class Library { // eslint-disable-line no-unused-vars
                 continue;
             }
         }
+        if (selection && LibidURL !== selection.id) {
+            throw new Error("The library book changed. Please select it again.");
+        }
         if (LibidURL == -1) {
             Library.LibHandleUpdate(-1, AddEpub, document.getElementById("startingUrlInput").value, fileName.replace(".epub", ""), LibidURL);
             if (document.getElementById("LibDownloadEpubAfterUpdateCheckbox").checked) {
@@ -36,7 +39,16 @@ class Library { // eslint-disable-line no-unused-vars
         }
 
         let PreviousEpubBlob = await Library.LibGetEpubBlob(LibidURL);
-        let MergedEpub = await Library.LibMergeEpub(PreviousEpubBlob, AddEpub, LibidURL);
+        let MergedEpub;
+        if (selection) {
+            let result = await LibraryChapterMerge.merge(PreviousEpubBlob, AddEpub, selection);
+            MergedEpub = result.blob;
+            await Library.LibHandleUpdate(-1, MergedEpub, startingUrlInput,
+                await Library.LibGetFromStorage("LibFilename" + LibidURL), LibidURL, result.added);
+            Library.userPreferences.readingList.setEpub(startingUrlInput, result.lastUrl);
+        } else {
+            MergedEpub = await Library.LibMergeEpub(PreviousEpubBlob, AddEpub, LibidURL);
+        }
         if (document.getElementById("LibDownloadEpubAfterUpdateCheckbox").checked) {
             chrome.storage.local.set({
                 ["LibNewChapterCount" + LibidURL]: "-1"
@@ -417,6 +429,7 @@ class Library { // eslint-disable-line no-unused-vars
                 }
                 LibRenderString += "<button data-libepubid="+CurrentLibKeys[i]+" id='LibDeleteEpub"+CurrentLibKeys[i]+"'>"+LibTemplateDeleteEpub+"</button>";
                 LibRenderString += "<button data-libepubid="+CurrentLibKeys[i]+" id='LibUpdateNewChapter"+CurrentLibKeys[i]+"'>"+LibTemplateUpdateNewChapter+"</button>";
+                LibRenderString += "<button data-libepubid="+CurrentLibKeys[i]+" id='LibChooseChapters"+CurrentLibKeys[i]+"'>Choose chapters…</button>";
                 LibRenderString += "<button data-libepubid="+CurrentLibKeys[i]+" id='LibDownload"+CurrentLibKeys[i]+"'>"+LibTemplateDownload+"</button>";
                 LibRenderString += "<span style='padding: 1em; font-size: 1.2em; color: Chartreuse;' id='LibNewChapterCount"+CurrentLibKeys[i]+"'></span>";
                 if (ShowAdvancedOptions) {
@@ -480,6 +493,7 @@ class Library { // eslint-disable-line no-unused-vars
             for (let i = 0; i < CurrentLibKeys.length; i++) {
                 document.getElementById("LibDeleteEpub"+CurrentLibKeys[i]).addEventListener("click", function() {Library.LibDeleteEpub(this);});
                 document.getElementById("LibUpdateNewChapter"+CurrentLibKeys[i]).addEventListener("click", function() {Library.LibUpdateNewChapter(this);});
+                document.getElementById("LibChooseChapters"+CurrentLibKeys[i]).addEventListener("click", function() {Library.LibChooseChapters(this.dataset.libepubid);});
                 document.getElementById("LibDownload"+CurrentLibKeys[i]).addEventListener("click", function() {Library.LibDownload(this);});
                 document.getElementById("LibStoryURL"+CurrentLibKeys[i]).addEventListener("change", function() {Library.LibSaveTextURLChange(this);});
                 document.getElementById("LibStoryURL"+CurrentLibKeys[i]).addEventListener("focusin", function() {Library.LibShowTextURLWarning(this);});
@@ -943,6 +957,39 @@ class Library { // eslint-disable-line no-unused-vars
         await Library.LibDeleteEpubData(objbtn.dataset.libepubid);
         chrome.storage.local.remove(LibRemove);
         Library.LibRenderSavedEpubs();
+    }
+
+    static async LibChooseChapters(id) {
+        Library.LibClearFields();
+        Library.LibShowLoadingText();
+        try {
+            let url = await Library.LibGetFromStorage("LibStoryURL" + id);
+            document.getElementById("startingUrlInput").value = url;
+            let action = {dataset: {libclick: "yes"}};
+            await main.onLoadAndAnalyseButtonClick.call(action);
+            let parser = main.getCurrentParser();
+            if (!parser?.state.webPages.size) {
+                return;
+            }
+            let chapters = [...parser.state.webPages.values()];
+            let saved = new Set(await Library.LibGetSourceChapterList(url));
+            let selected = await LibraryChapterPicker.choose(chapters, saved);
+            if (!selected?.length) {
+                return;
+            }
+            let urls = new Set(selected.map(c => c.sourceUrl));
+            for (let chapter of chapters) {
+                chapter.isIncludeable = urls.has(chapter.sourceUrl);
+            }
+            action.selection = {id, urls, chapters};
+            await main.fetchContentAndPackEpub.call(action);
+        } catch (error) {
+            ErrorLog.showErrorMessage(error);
+        } finally {
+            window.workInProgress = false;
+            Library.LibClearFields();
+            await Library.LibRenderSavedEpubs();
+        }
     }
 
     static async LibUpdateNewChapter(objbtn) {
@@ -1482,7 +1529,8 @@ class Library { // eslint-disable-line no-unused-vars
         let contentopf = new DOMParser().parseFromString(contentopftext, "text/html");
         let regex = new RegExp(/^xhtml[0-9]+/g);
         let chapters = [...contentopf.querySelectorAll("item")].filter(a => (a.id.match(regex) != null));
-        let chaptersource = [...chapters.map(a => contentopf.getElementById("id." + a.id).innerText)];
+        let chaptersource = chapters.map(a => contentopf.getElementById("id." + a.id)?.textContent).filter(Boolean);
+        await EpubZip.close();
         return chaptersource;
     }
 }
