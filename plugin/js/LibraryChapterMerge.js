@@ -17,18 +17,21 @@ class LibraryChapterMerge { // eslint-disable-line no-unused-vars
         const ncx = await readXml("toc.ncx");
         const nav = files.has("OEBPS/toc.xhtml") ? await readXml("toc.xhtml") : null;
         const chapters = new Map();
+        let lastUrl;
         for (const ref of opf.querySelectorAll("spine itemref")) {
             const id = ref.getAttribute("idref");
             if (!/^xhtml\d+$/.test(id)) continue;
             const url = opf.getElementById("id." + id)?.textContent;
             const item = opf.getElementById(id);
             if (!url || !item) continue;
-            if (chapters.has(url)) {
-                throw new Error("Multiple EPUB sections share a chapter URL. Cannot safely update " + url);
-            }
-            chapters.set(url, {item, ref, href: item.getAttribute("href")});
+            // Older append-only updates can leave several copies of one chapter.
+            // Keep each location and track the actual end of the spine separately.
+            const sections = chapters.get(url) ?? [];
+            sections.push({item, ref, href: item.getAttribute("href")});
+            chapters.set(url, sections);
+            lastUrl = url;
         }
-        return {files, opf, ncx, nav, chapters};
+        return {files, opf, ncx, nav, chapters, lastUrl};
     }
 
     static async merge(original, partial, selection) {
@@ -80,40 +83,53 @@ class LibraryChapterMerge { // eslint-disable-line no-unused-vars
         const before = new Map();
         let anchor = null;
         for (const {sourceUrl} of [...chapters].reverse()) {
-            if (book.chapters.has(sourceUrl)) anchor = book.chapters.get(sourceUrl);
+            if (book.chapters.has(sourceUrl)) anchor = book.chapters.get(sourceUrl)[0];
             else before.set(sourceUrl, anchor);
         }
         const paths = new Map();
         let added = 0;
-        let lastUrl = [...book.chapters.keys()].pop();
+        let lastUrl = book.lastUrl;
         for (const url of urls) {
-            const fresh = incoming.chapters.get(url);
-            if (!fresh) throw new Error("Missing selected chapter in updated EPUB: " + url);
-            let target = book.chapters.get(url);
+            const sections = incoming.chapters.get(url);
+            if (!sections) throw new Error("Missing selected chapter in updated EPUB: " + url);
+            const targets = book.chapters.get(url);
+            if (targets) {
+                // Match multipart chapters in spine order. A single freshly fetched
+                // chapter can refresh every saved copy without adding a spine entry.
+                if (sections.length !== 1 && sections.length !== targets.length) {
+                    throw new Error("Cannot match the updated chapter sections for " + url);
+                }
+                targets.forEach((target, index) => {
+                    const fresh = sections.length === 1 ? sections[0] : sections[index];
+                    if (nav && fresh.item.getAttribute("properties")?.includes("svg")) {
+                        target.item.setAttribute("properties", "svg");
+                    } else if (nav && target.item.getAttribute("properties") === "svg") {
+                        target.item.removeAttribute("properties");
+                    }
+                    if (!paths.has(fresh.href)) paths.set(fresh.href, []);
+                    paths.get(fresh.href).push(target.href);
+                    this.updateNavigation(book, incoming, fresh.href, target.href, null, false);
+                });
+                continue;
+            }
             const next = before.get(url);
-            if (!target) {
+            for (const fresh of sections) {
                 const item = importItem(fresh.item, "xhtml", textIndex++);
                 // The Library also reads the manifest in document order.
                 if (next) next.item.before(item);
                 const ref = opf.importNode(fresh.ref, true);
                 ref.setAttribute("idref", item.id);
                 opf.querySelector("spine").insertBefore(ref, next?.ref ?? null);
-                target = {item, ref, href: item.getAttribute("href")};
-                if (!next) lastUrl = url;
-                added++;
-            } else if (nav) {
-                if (fresh.item.getAttribute("properties")?.includes("svg")) {
-                    target.item.setAttribute("properties", "svg");
-                } else if (target.item.getAttribute("properties") === "svg") {
-                    target.item.removeAttribute("properties");
-                }
+                const href = item.getAttribute("href");
+                paths.set(fresh.href, [href]);
+                this.updateNavigation(book, incoming, fresh.href, href, next?.href, true);
             }
-            paths.set(fresh.href, target.href);
-            this.updateNavigation(book, incoming, fresh.href, target.href, next?.href, !book.chapters.has(url));
+            if (!next) lastUrl = url;
+            added++;
         }
 
         const imagePaths = new Map();
-        for (const [src, dest] of paths) {
+        for (const [src, destinations] of paths) {
             const text = await incoming.files.get("OEBPS/" + src).getData(new zip.TextWriter());
             const updated = text.replace(/((?:href|src)=["'])(?:\.\.\/)?(Images\/[^"'#]+|Text\/[^"'#]+|[^"'/]+\.xhtml)(?=["'#])/g,
                 (match, attr, href) => {
@@ -127,9 +143,9 @@ class LibraryChapterMerge { // eslint-disable-line no-unused-vars
                         return attr + "../" + imagePaths.get(href);
                     }
                     const path = paths.get(href) ?? paths.get("Text/" + href);
-                    return path ? attr + "../" + path : match;
+                    return path ? attr + "../" + path[0] : match;
                 });
-            changes.set("OEBPS/" + dest, updated);
+            for (const dest of destinations) changes.set("OEBPS/" + dest, updated);
         }
         let order = 0;
         for (const point of ncx.querySelectorAll("navPoint")) {
