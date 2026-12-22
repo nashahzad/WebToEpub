@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "WebToEpub - Novelpia Image Fix",
-  "version": "1.0.15.8",
+  "version": "1.0.15.25",
   "default_locale": "en",
   "icons": {
     "128": "book128.png"

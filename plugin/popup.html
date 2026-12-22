@@ -151,6 +151,10 @@
                     </td>
                     <td rowspan="2">   <img id="sampleCoverImg" /></td>
                 </tr>
+                <tr id="accessTokenSection" hidden="true">
+                    <td>__MSG_label_Access_Token__</td>
+                    <td><input id="accessTokenInput" type="text" name="accessTokenInput" ></td>
+                </tr>
             </table>
 
             <div class="progressSection">
@@ -446,6 +450,10 @@
                       <td><input id="disableWebpImageFormatErrorCheckbox" type="checkbox" name="disableWebpImageFormatErrorCheckbox" value="false"></td>
                       <td>__MSG_label_Disable_Webp_Image_Format_Error__</td>
                     </tr>
+                    <tr>
+                        <td><input id="disableChapterTabLoadingWarningCheckbox" type="checkbox" name="disableChapterTabLoadingWarningCheckbox" value="false"></td>
+                        <td>__MSG_label_Disable_Chapter_Loading_Warning__</td>
+                    </tr>
                     <tr id="writeErrorHistoryToFileRow">
                         <td><input id="writeErrorHistoryToFileCheckbox" type="checkbox" name="writeErrorHistoryToFileCheckbox" value="false"></td>
                         <td>__MSG_label_Write_Error_History_To_File__</td>
@@ -482,10 +490,6 @@
                     <tr id="skipChaptersThatFailFetch">
                         <td><input id="skipChaptersThatFailFetchCheckbox" type="checkbox" name="skipChaptersThatFailFetchCheckbox" value="false"></td>
                         <td>__MSG_label_Skip_Chapters_That_Fail_Fetch__</td>
-                    </tr>
-                    <tr id="noContentToError403">
-                        <td><input id="noContentToError403Checkbox" type="checkbox" name="noContentToError403Checkbox" value="false"></td>
-                        <td>__MSG_label_No_Content_To_Error_403_Page__</td>
                     </tr>
                     <tr id="maxChaptersPerEpub">
                         <td>
@@ -671,8 +675,10 @@
         <script src="js/parsers/AsstrParser.js"></script>
         <script src="js/parsers/AthenaTlsParser.js"></script>
         <script src="js/parsers/AtlantisVienDongParser.js"></script>
+        <script src="js/parsers/AuthorTodayParser.js"></script>
         <script src="js/parsers/AzureChroniclesParser.js"></script>
         <script src="js/parsers/BabelChainParser.js"></script>
+        <script src="js/parsers/BailiantalesParser.js"></script>
         <script src="js/parsers/BakaTsukiParser.js"></script>
         <script src="js/parsers/BakaTsukiSeriesPageParser.js"></script>
         <script src="js/parsers/BeastnovelsParser.js"></script>
@@ -682,6 +688,7 @@
         <script src="js/parsers/BlogusParser.js"></script>
         <script src="js/parsers/BnatranslationsParser.js"></script>
         <script src="js/parsers/Book18Parser.js"></script>
+        <script src="js/parsers/BookQqParser.js"></script>
         <script src="js/parsers/BookswithqianyaParser.js"></script>
         <script src="js/parsers/Booktoki152Parser.js"></script>
         <script src="js/parsers/BotitranslationParser.js"></script>
@@ -694,6 +701,7 @@
         <script src="js/parsers/CangjiParser.js"></script>
         <script src="js/parsers/CClawTranslationsParser.js"></script>
         <script src="js/parsers/ChaleuriaParser.js"></script>
+        <script src="js/parsers/CherrymistParser.js"></script>
         <script src="js/parsers/ChichipephParser.js"></script>
         <script src="js/parsers/ChickengegeParser.js"></script>
         <script src="js/parsers/ChineseFantasyNovelsParser.js"></script>
@@ -717,6 +725,7 @@
         <script src="js/parsers/DefaultParser.js"></script>
         <script src="js/parsers/DeviantArtParser.js"></script>
         <script src="js/parsers/DiurnisParser.js"></script>
+        <script src="js/parsers/DpaswParser.js"></script>
         <script src="js/parsers/DragonholictranslationsParser.js"></script>
         <script src="js/parsers/DreamyTranslationsParser.js"></script>
         <script src="js/parsers/DudushugeParser.js"></script>
@@ -738,6 +747,7 @@
         <script src="js/parsers/FicbookParser.js"></script>
         <script src="js/parsers/FictioneerParser.js"></script>
         <script src="js/parsers/FictionhuntParser.js"></script>
+        <script src="js/parsers/FictionliveParser.js"></script>
         <script src="js/parsers/FictionManiaParser.js"></script>
         <script src="js/parsers/FictionreadParser.js"></script>
         <script src="js/parsers/FicwadParser.js"></script>
@@ -772,6 +782,7 @@
         <script src="js/parsers/IdnovelmyidParser.js"></script>
         <script src="js/parsers/IndomtlParser.js"></script>
         <script src="js/parsers/IndowebnovelParser.js"></script>
+        <script src="js/parsers/InkhubnovelsParser.js"></script>
         <script src="js/parsers/InkittParser.js"></script>
         <script src="js/parsers/InoveltranslationParser.js"></script>
         <script src="js/parsers/IsekaiScanParser.js"></script>
@@ -806,6 +817,8 @@
         <script src="js/parsers/LiteroticaParser.js"></script>
         <script src="js/parsers/LnmtlParser.js"></script>
         <script src="js/parsers/LoreNovelsParser.js"></script>
+        <script src="js/parsers/LotusscribeParser.js"></script>
+        <script src="js/parsers/Love4baiheBlogspotParser.js"></script>
         <script src="js/parsers/LovelyBlossomsParser.js"></script>
         <script src="js/parsers/LumosStoriesParser.js"></script>
         <script src="js/parsers/LunarxParser.js"></script>
@@ -833,6 +846,7 @@
         <script src="js/parsers/MMyWwuxiaWorldParser.js"></script>
         <script src="js/parsers/MidnightramblesParser.js"></script>
         <script src="js/parsers/MimihuiParser.js"></script>
+        <script src="js/parsers/MintteanovelParser.js"></script>
         <script src="js/parsers/MistmintHavenParser.js"></script>
         <script src="js/parsers/MtlarchiveParser.js"></script>
         <script src="js/parsers/MtlBooksParser.js"></script>
@@ -841,8 +855,10 @@
         <script src="js/parsers/MtlnovelsParser.js"></script>
         <script src="js/parsers/MtlreaderParser.js"></script>
         <script src="js/parsers/MtnovelParser.js"></script>
+        <script src="js/parsers/MochistarParser.js"></script>
         <script src="js/parsers/MoonDaisyParser.js"></script>
         <script src="js/parsers/MoonQuillParser.js"></script>
+        <script src="js/parsers/MoonwhalecoveParser.js"></script>
         <script src="js/parsers/MottruyenParser.js"></script>
         <script src="js/parsers/MuggleNetParser.js"></script>
         <script src="js/parsers/MvlempyrParser.js"></script>
@@ -861,6 +877,7 @@
         <script src="js/parsers/NovelarrowParser.js"></script>
         <script src="js/parsers/NovelArchiveParser.js"></script>
         <script src="js/parsers/NovelAngelParser.js"></script>
+        <script src="js/parsers/NovelceoParser.js"></script>
         <script src="js/parsers/NovelcoolParser.js"></script>
         <script src="js/parsers/NovelCrushParser.js"></script>
         <script src="js/parsers/NoveldexParser.js"></script>
@@ -882,6 +899,7 @@
         <script src="js/parsers/NovelNaverParser.js"></script>
         <script src="js/parsers/NovelOnlineFreeParser.js"></script>
         <script src="js/parsers/NovelsfullParser.js"></script>
+        <script src="js/parsers/NovelshavenParser.js"></script>
         <script src="js/parsers/NovelshubParser.js"></script>
         <script src="js/parsers/NovelsOnlineParser.js"></script>
         <script src="js/parsers/NovelonomiconParser.js"></script>
@@ -919,6 +937,7 @@
         <script src="js/parsers/PeachblossomcodexParser.js"></script>
         <script src="js/parsers/PeachpittingParser.js"></script>
         <script src="js/parsers/PeachpuffParser.js"></script>
+        <script src="js/parsers/PeachteaParser.js"></script>
         <script src="js/parsers/PeachygardensBlogspotParser.js"></script>
         <script src="js/parsers/PenguinSquadParser.js"></script>
         <script src="js/parsers/PindangscansParser.js"></script>
@@ -931,6 +950,7 @@
         <script src="js/parsers/QqxsParser.js"></script>
         <script src="js/parsers/Quanben5Parser.js"></script>
         <script src="js/parsers/QuanbenParser.js"></script>
+        <script src="js/parsers/QuarterfullParser.js"></script>
         <script src="js/parsers/QueenrosenovelblogspotParser.js"></script>
         <script src="js/parsers/QuotevParser.js"></script>
         <script src="js/parsers/RaeiNovelsParser.js"></script>
@@ -980,6 +1000,7 @@
         <script src="js/parsers/ShubaowbParser.js"></script>
         <script src="js/parsers/ShubaowParser.js"></script>
         <script src="js/parsers/Shw5Parser.js"></script>
+        <script src="js/parsers/ShyNovelsParser.js"></script>
         <script src="js/parsers/SitesGoogleParser.js"></script>
         <script src="js/parsers/Sjks88Parser.js"></script>
         <script src="js/parsers/SjuukanshuParser.js"></script>
@@ -1027,6 +1048,7 @@
         <script src="js/parsers/VipNovelParser.js"></script>
         <script src="js/parsers/VozerioParser.js"></script>
         <script src="js/parsers/Wenku8Parser.js"></script>
+        <script src="js/parsers/WestzephyrParser.js"></script>
         <script src="js/parsers/WfxsParser.js"></script>
         <script src="js/parsers/WordexcerptParser.js"></script>
         <script src="js/parsers/WorldnovelOnlineParser.js"></script>
