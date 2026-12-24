@@ -327,7 +327,6 @@ class ChapterUrlsUI {
     static appendColumnDataToRow(row, textData) {
         let col = document.createElement("td");
         col.innerText = textData;
-        col.style.whiteSpace = "nowrap";
         row.appendChild(col);
         return col;
     }

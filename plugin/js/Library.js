@@ -16,21 +16,15 @@ class Library { // eslint-disable-line no-unused-vars
     async LibAddToLibrary(AddEpub, fileName, startingUrlInput, overwriteExisting, backgroundDownload, selection) {
         Library.LibShowLoadingText();
         Library.userPreferences.readingList.addEpub(document.getElementById("startingUrlInput").value);
-        let CurrentLibStoryIds = await Library.LibGetStorageIDs();
-        let CurrentLibStoryURLKeys = CurrentLibStoryIds.map(a => "LibStoryURL" + a);
-        let CurrentLibStoryURLs = await Library.LibGetFromStorageArray(CurrentLibStoryURLKeys);
-        let LibidURL = -1;
-        for (let i = 0; i < CurrentLibStoryURLKeys.length; i++) {
-            if (CurrentLibStoryURLs[CurrentLibStoryURLKeys[i]] == startingUrlInput) {
-                LibidURL = CurrentLibStoryURLKeys[i].replace("LibStoryURL","");
-                continue;
-            }
-        }
+        let LibidURL = await Library.LibFindStoryId(startingUrlInput);
         if (selection && LibidURL !== selection.id) {
             throw new Error("The library book changed. Please select it again.");
         }
         if (LibidURL == -1) {
-            Library.LibHandleUpdate(-1, AddEpub, document.getElementById("startingUrlInput").value, fileName.replace(".epub", ""), LibidURL);
+            await Library.LibHandleUpdate(-1, AddEpub, startingUrlInput, fileName.replace(".epub", ""), LibidURL);
+            if (selection) {
+                Library.userPreferences.readingList.setEpub(startingUrlInput, [...selection.urls].pop());
+            }
             if (document.getElementById("LibDownloadEpubAfterUpdateCheckbox").checked) {
                 return Download.save(AddEpub, fileName.trim(), overwriteExisting, backgroundDownload);
             } else {
@@ -959,6 +953,19 @@ class Library { // eslint-disable-line no-unused-vars
         Library.LibRenderSavedEpubs();
     }
 
+    static async LibSelectChapters(parser, id) {
+        const chapters = [...parser.state.webPages.values()];
+        const saved = id === -1 ? [] : await Library.LibReadChapterUrls(id);
+        const selected = await LibraryChapterPicker.choose(chapters, new Set(saved), id === -1);
+        if (!selected?.length) return null;
+        const urls = new Set(selected.map(c => c.sourceUrl));
+        for (const chapter of chapters) {
+            chapter.isIncludeable = urls.has(chapter.sourceUrl);
+            if (chapter.row) ChapterUrlsUI.setRowCheckboxState(chapter.row, chapter.isIncludeable);
+        }
+        return {id, urls, chapters};
+    }
+
     static async LibChooseChapters(id) {
         Library.LibClearFields();
         Library.LibShowLoadingText();
@@ -971,17 +978,8 @@ class Library { // eslint-disable-line no-unused-vars
             if (!parser?.state.webPages.size) {
                 return;
             }
-            let chapters = [...parser.state.webPages.values()];
-            let saved = new Set(await Library.LibGetSourceChapterList(url));
-            let selected = await LibraryChapterPicker.choose(chapters, saved);
-            if (!selected?.length) {
-                return;
-            }
-            let urls = new Set(selected.map(c => c.sourceUrl));
-            for (let chapter of chapters) {
-                chapter.isIncludeable = urls.has(chapter.sourceUrl);
-            }
-            action.selection = {id, urls, chapters};
+            action.selection = await Library.LibSelectChapters(parser, id);
+            if (!action.selection) return;
             await main.fetchContentAndPackEpub.call(action);
         } catch (error) {
             ErrorLog.showErrorMessage(error);
@@ -1505,7 +1503,7 @@ class Library { // eslint-disable-line no-unused-vars
         }
     }
 
-    static async LibGetSourceChapterList(url) {
+    static async LibFindStoryId(url) {
         let CurrentLibStoryIds = await Library.LibGetStorageIDs();
         let CurrentLibStoryURLKeys = CurrentLibStoryIds.map(a => "LibStoryURL" + a);
         let CurrentLibStoryURLs = await Library.LibGetFromStorageArray(CurrentLibStoryURLKeys);
@@ -1516,10 +1514,15 @@ class Library { // eslint-disable-line no-unused-vars
                 continue;
             }
         }
-        if (LibidURL == -1) {
-            return null;
-        }
-        
+        return LibidURL;
+    }
+
+    static async LibGetSourceChapterList(url) {
+        const id = await Library.LibFindStoryId(url);
+        return id === -1 ? null : Library.LibReadChapterUrls(id);
+    }
+
+    static async LibReadChapterUrls(LibidURL) {
         let EpubBlob = await Library.LibGetEpubBlob(LibidURL);
         let EpubReader = new zip.BlobReader(EpubBlob);
         let EpubZip = new zip.ZipReader(EpubReader, {useWebWorkers: false});

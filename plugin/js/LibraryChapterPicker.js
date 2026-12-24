@@ -11,7 +11,7 @@ class LibraryChapterPicker { // eslint-disable-line no-unused-vars
      * @param {Set<string>} storedUrls URLs already present in the library
      * @returns {Promise<Array<Object>|null>} selected chapters, or null on cancel
      */
-    static async choose(chapters, storedUrls) {
+    static async choose(chapters, storedUrls, newBook = false) {
         if (!Array.isArray(chapters) || chapters.length === 0) {
             return [];
         }
@@ -23,14 +23,15 @@ class LibraryChapterPicker { // eslint-disable-line no-unused-vars
         const titleId = "library-chapter-picker-title-" + dialogNumber;
         const title = document.createElement("h2");
         title.id = titleId;
-        title.textContent = "Choose chapters";
+        title.textContent = newBook ? "Choose chapters to add to Library" : "Choose chapters";
         dialog.setAttribute("aria-labelledby", titleId);
 
         const form = document.createElement("form");
         form.method = "dialog";
 
         const description = document.createElement("p");
-        description.textContent = "Changing either endpoint selects only that range, including both ends. Adjust individual checkboxes below. Saved chapters are refreshed in place. Unchecked chapters stay in the book.";
+        description.textContent = "Changing either endpoint selects only that range, including both ends. Adjust individual checkboxes below." +
+            (newBook ? " Only checked chapters will be added." : " Saved chapters are refreshed in place. Unchecked chapters stay in the book.");
         form.appendChild(description);
 
         const rangeFieldset = document.createElement("fieldset");
@@ -130,7 +131,7 @@ class LibraryChapterPicker { // eslint-disable-line no-unused-vars
             const updateCount = () => {
                 const count = checkboxes.filter(box => box.checked).length;
                 confirmButton.disabled = !count;
-                confirmButton.textContent = "Update selected (" + count + ")";
+                confirmButton.textContent = (newBook ? "Add to Library (" : "Update selected (") + count + ")";
             };
             const applyRange = () => {
                 const first = Number(fromSelect.value);

@@ -136,6 +136,31 @@ var main = (function() {
         }
     }
 
+    async function chooseChaptersBeforeAdd() {
+        if (!parser?.state.webPages.size) {
+            ErrorLog.showErrorMessage(UIText.Error.noChaptersFoundAndFetchClicked);
+            return;
+        }
+        const current = parser;
+        const url = getValueFromUiField("startingUrlInput");
+        this.disabled = true;
+        try {
+            const id = await Library.LibFindStoryId(url);
+            const selection = await Library.LibSelectChapters(current, id);
+            if (!selection || current !== parser || url !== getValueFromUiField("startingUrlInput")) return;
+            await fetchContentAndPackEpub.call({dataset: {libclick: "yes"}, selection});
+        } catch (error) {
+            window.workInProgress = false;
+            getPackEpubButton().disabled = false;
+            if (document.getElementById("LibAddToLibrary").hidden) replaceLibAddToLibrary();
+            util.resetSleepController();
+            ErrorLog.showErrorMessage(error);
+            await Library.LibRenderSavedEpubs();
+        } finally {
+            this.disabled = false;
+        }
+    }
+
     async function fetchContentAndPackEpub() {
         util.resetSleepController();
         let libclick = this;
@@ -595,6 +620,7 @@ var main = (function() {
         document.getElementById("ShowMoreMetadataOptionsCheckbox").addEventListener("change", () => onShowMoreMetadataOptionsClick());
         document.getElementById("LibShowAdvancedOptionsCheckbox").addEventListener("change", () => Library.LibRenderSavedEpubs());
         document.getElementById("LibAddToLibrary").addEventListener("click", fetchContentAndPackEpub);
+        document.getElementById("LibChooseBeforeAdd").addEventListener("click", chooseChaptersBeforeAdd);
         document.getElementById("LibPauseToLibrary").addEventListener("click", pauseToLibrary);
         document.getElementById("seriesIndexInput").addEventListener("beforeinput", (event) => seriesIndexInpuValidator(event));
         document.getElementById("manualDelayPerChapterTag").addEventListener("beforeinput", (event) => manualDelayPerChapterValidator(event));

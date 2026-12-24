@@ -89,6 +89,7 @@
             </div>
         </section>
         <section id="inputSection">
+            <div class="bookDetails">
             <table id="inputTable">
                 <tr>
                     <td>__MSG_label_Starting_URL__</td>
@@ -145,11 +146,12 @@
                 </tr>
                 <tr id="coverUrlSection">
                     <td>__MSG_label_Cover_Image_URL__</td>
-                    <td colspan="2">
-                        <input id="coverImageUrlInput" style="width: 68%;" type="text" name="coverImageUrlInput">
+                    <td>
+                        <input id="coverImageUrlInput" type="text" name="coverImageUrlInput">
+                    </td>
+                    <td>
                         <button id="clearCoverImageUrlButton">__MSG_button_Clear_Url__</button>
                     </td>
-                    <td rowspan="2">   <img id="sampleCoverImg" /></td>
                 </tr>
                 <tr id="accessTokenSection" hidden="true">
                     <td>__MSG_label_Access_Token__</td>
@@ -157,12 +159,17 @@
                 </tr>
             </table>
 
+                <img id="sampleCoverImg" alt="">
+            </div>
             <div class="progressSection">
                 <button id="packEpubButton" class="expandedButton">__MSG_button_Pack_EPUB__</button>
-                <progress id="fetchProgress" value=" 0" max="1"></progress>
-                <span id="progressString"></span>
                 <button data-libclick="yes" id="LibAddToLibrary" class="expandedButton">__MSG_button_Add_to_Library__</button>
+                <button id="LibChooseBeforeAdd" class="expandedButton">Choose chapters…</button>
                 <button data-libclick="yes" id="LibPauseToLibrary" class="expandedButton" hidden="true">__MSG_button_Pause_to_Library__</button>
+                <div class="packProgress">
+                    <progress id="fetchProgress" aria-label="Download progress" value="0" max="1"></progress>
+                    <span id="progressString"></span>
+                </div>
             </div>
             <div class="HiddenButtonSection">
                 <button id="hiddenBibButton">__MSG_button_Lib_Library__</button>
