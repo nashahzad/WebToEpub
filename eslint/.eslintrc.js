@@ -77,6 +77,7 @@ module.exports = {
         "Imgur": "readonly",
         "Library": "readonly",
         "ChapterTabLoader": "readonly",
+        "LibraryBlobStore": "readonly",
         "LibraryChapterPicker": "readonly",
         "LibraryChapterMerge": "readonly",
         "MadaraParser": "readonly",
