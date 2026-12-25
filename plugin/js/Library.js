@@ -370,7 +370,7 @@ class Library { // eslint-disable-line no-unused-vars
             LibRenderString += "<button id='LibAddListToLibraryButtonPaused'>"+document.getElementById("LibTemplateAddListToLibraryPaused").innerHTML+"</button>";
             
         }
-        LibRenderString += "<div style='display:flex; justify-content: center;'>";
+        LibRenderString += "<div class='libraryToolbar'><strong>" + document.getElementById("hiddenBibButton").textContent + " (" + CurrentLibKeys.length + ")</strong>";
         LibRenderString += "<button id='libupdateall'>"+document.getElementById("LibTemplateUpdateAll").innerHTML+"</button>";
         LibRenderString += "</div>";
         if ( ShowCompactView && !ShowAdvancedOptions) {
@@ -382,7 +382,7 @@ class Library { // eslint-disable-line no-unused-vars
                 for (let j = i; j < CurrentLibKeys.length && j < column + i; j++) {
                     LibRenderString += "<td style='height: 1.2em;'>";
                     LibRenderString += "<div style='display:flex; justify-content: center;'>";
-                    LibRenderString += "<span style='padding: 0em; font-size: 1.2em; color: Chartreuse;' id='LibNewChapterCount"+CurrentLibKeys[j]+"'></span>";
+                    LibRenderString += "<span id='LibNewChapterCount"+CurrentLibKeys[j]+"'></span>";
                     LibRenderString += "</div>";
                     LibRenderString += "</td>";
                 }
@@ -390,7 +390,7 @@ class Library { // eslint-disable-line no-unused-vars
                 LibRenderString += "<tr>";
                 for (let j = i; j < CurrentLibKeys.length && j < column + i; j++) {
                     LibRenderString += "<td>";
-                    LibRenderString += "<img data-libepubid="+CurrentLibKeys[j]+" style='cursor: pointer; max-height: "+(772/column)+"px; max-width: "+(603/column)+"px;' class='LibCoverCompact' id='LibCover"+CurrentLibKeys[j]+"'>";
+                    LibRenderString += "<img data-libepubid="+CurrentLibKeys[j]+" class='LibCoverCompact' id='LibCover"+CurrentLibKeys[j]+"'>";
                     LibRenderString += "</td>";
                 }
                 LibRenderString += "</tr>";
@@ -405,68 +405,51 @@ class Library { // eslint-disable-line no-unused-vars
             }
             for (let i = 0; i < CurrentLibKeys.length; i++) {
                 document.getElementById("LibCover"+CurrentLibKeys[i]).src = storedValues["LibCover" + CurrentLibKeys[i]];
-                let newChapterHTML = ((storedValues["LibNewChapterCount"+CurrentLibKeys[i]] || 0) == 0)? "" : storedValues["LibNewChapterCount"+CurrentLibKeys[i]] + LibTemplateNewChapter;
+                const count = Number(storedValues["LibNewChapterCount"+CurrentLibKeys[i]]);
+                let newChapterHTML = count > 0 ? count + LibTemplateNewChapter : "";
                 newChapterHTML = "<span class=\"newChapterWraper\">"+newChapterHTML+"</span>";
                 Library.AppendHtmlInDiv(newChapterHTML, document.getElementById("LibNewChapterCount"+CurrentLibKeys[i]), "newChapterWraper");
             }
         } else {
-            for (let i = 0; i < CurrentLibKeys.length; i++) {
-                LibRenderString += "<br>";
-                LibRenderString += "<table>";
-                LibRenderString += "<tbody>";
-                LibRenderString += "<tr>";
-                LibRenderString += "<td style='height: 115.5px; width: 106.5px;' rowspan='4'>   <img class='LibCover' id='LibCover"+CurrentLibKeys[i]+"'></td>";
-                LibRenderString += "<td colspan='2'>";
+            for (const id of CurrentLibKeys) {
+                const button = (action, label) => `<button data-libepubid="${id}" id="${action}${id}">${label}</button>`;
+                LibRenderString += `<article class="libraryBook">
+                    <img class="LibCover" id="LibCover${id}" alt="">
+                    <div class="libraryDetails">
+                        <div class="libraryHeading">
+                            <h3 id="LibTitle${id}"></h3>
+                            <span id="LibNewChapterCount${id}"></span>
+                        </div>
+                        <div class="libraryActions">
+                            ${button("LibUpdateNewChapter", LibTemplateUpdateNewChapter)}
+                            ${button("LibChooseChapters", "Choose chapters…")}
+                            ${button("LibDownload", LibTemplateDownload)}
+                            ${button("LibDeleteEpub", LibTemplateDeleteEpub)}
+                        </div>`;
                 if (ShowAdvancedOptions) {
-                    LibRenderString += "<button data-libepubid="+CurrentLibKeys[i]+" id='LibChangeOrderUp"+CurrentLibKeys[i]+"'>↑</button>";
-                    LibRenderString += "<button data-libepubid="+CurrentLibKeys[i]+" id='LibChangeOrderDown"+CurrentLibKeys[i]+"'>↓</button>";
+                    LibRenderString += `<div class="libraryActions">
+                        ${button("LibChangeOrderUp", "↑")}
+                        ${button("LibChangeOrderDown", "↓")}
+                        <label id="LibMergeUploadLabel${id}" data-libbuttonid="LibMergeUploadButton" data-libepubid="${id}" for="LibMergeUpload${id}">
+                            <button id="LibMergeUploadButton${id}" style="pointer-events: none;">${LibTemplateMergeUploadButton}</button>
+                        </label>
+                        <input type="file" data-libepubid="${id}" id="LibMergeUpload${id}" hidden>
+                        ${button("LibSearchNewChapter", LibTemplateSearchNewChapter)}
+                        ${button("LibEditMetadata", LibTemplateEditMetadataButton)}
+                    </div>`;
                 }
-                LibRenderString += "<button data-libepubid="+CurrentLibKeys[i]+" id='LibDeleteEpub"+CurrentLibKeys[i]+"'>"+LibTemplateDeleteEpub+"</button>";
-                LibRenderString += "<button data-libepubid="+CurrentLibKeys[i]+" id='LibUpdateNewChapter"+CurrentLibKeys[i]+"'>"+LibTemplateUpdateNewChapter+"</button>";
-                LibRenderString += "<button data-libepubid="+CurrentLibKeys[i]+" id='LibChooseChapters"+CurrentLibKeys[i]+"'>Choose chapters…</button>";
-                LibRenderString += "<button data-libepubid="+CurrentLibKeys[i]+" id='LibDownload"+CurrentLibKeys[i]+"'>"+LibTemplateDownload+"</button>";
-                LibRenderString += "<span style='padding: 1em; font-size: 1.2em; color: Chartreuse;' id='LibNewChapterCount"+CurrentLibKeys[i]+"'></span>";
+                LibRenderString += `<div class="libraryFields">
+                    <label for="LibStoryURL${id}">${LibTemplateURL}</label>
+                    <div class="libraryUrl">
+                        <input data-libepubid="${id}" id="LibStoryURL${id}" type="url">
+                        ${ShowAdvancedOptions ? button("LibOpenURL", LibTemplateOpenURLButton) : ""}
+                    </div>
+                    <div class="libraryWarning" id="LibURLWarning${id}"></div>
+                    <label for="LibFilename${id}">${LibTemplateFilename}</label>
+                    <input id="LibFilename${id}" data-libepubid="${id}" type="text">
+                </div></div></article>`;
                 if (ShowAdvancedOptions) {
-                    LibRenderString += "</td>";
-                    LibRenderString += "</tr>";
-                    LibRenderString += "<tr>";
-                    LibRenderString += "<td colspan='2'>";
-                    LibRenderString += "<label id='LibMergeUploadLabel"+CurrentLibKeys[i]+"' data-libbuttonid='LibMergeUploadButton' data-libepubid="+CurrentLibKeys[i]+" for='LibMergeUpload"+CurrentLibKeys[i]+"' style='cursor: pointer;'>";
-                    LibRenderString += "<button id='LibMergeUploadButton"+CurrentLibKeys[i]+"' style='pointer-events: none;'>"+LibTemplateMergeUploadButton+"</button></label>";
-                    LibRenderString += "<input type='file' data-libepubid="+CurrentLibKeys[i]+" id='LibMergeUpload"+CurrentLibKeys[i]+"' hidden>";
-                    LibRenderString += "<button data-libepubid="+CurrentLibKeys[i]+" id='LibSearchNewChapter"+CurrentLibKeys[i]+"'>"+LibTemplateSearchNewChapter+"</button>";
-                    LibRenderString += "<button data-libepubid="+CurrentLibKeys[i]+" id='LibEditMetadata"+CurrentLibKeys[i]+"'>"+LibTemplateEditMetadataButton+"</button>";
-                }
-                LibRenderString += "</td>";
-                LibRenderString += "</tr>";
-                LibRenderString += "<tr>";
-                LibRenderString += "<td>"+LibTemplateURL+"</td>";
-                LibRenderString += "<td style='padding:0;'>";
-                LibRenderString += "<table style='border-spacing:0;'>";
-                LibRenderString += "<tbody id='LibURLWarning"+CurrentLibKeys[i]+"'>";
-                LibRenderString += "<tr><td></td></tr>";
-                LibRenderString += "</tbody>";
-                LibRenderString += "<tbody>";
-                LibRenderString += "<tr><td style='padding:0;'>";
-                if (ShowAdvancedOptions) {
-                    LibRenderString += "<input style=\"min-width:260\" data-libepubid="+CurrentLibKeys[i]+" id='LibStoryURL"+CurrentLibKeys[i]+"' type='url' value=''>";
-                    LibRenderString += "<button data-libepubid="+CurrentLibKeys[i]+" id='LibOpenURL"+CurrentLibKeys[i]+"'>"+LibTemplateOpenURLButton+"</button>";
-                } else {
-                    LibRenderString += "<input data-libepubid="+CurrentLibKeys[i]+" id='LibStoryURL"+CurrentLibKeys[i]+"' type='url' value=''>";
-                }
-                LibRenderString += "</td></tr>";
-                LibRenderString += "</tbody>";
-                LibRenderString += "</table>";
-                LibRenderString += "</td>";
-                LibRenderString += "</tr>";
-                LibRenderString += "<tr>";
-                LibRenderString += "<td>"+LibTemplateFilename+"</td>";
-                LibRenderString += "<td><input id='LibFilename"+CurrentLibKeys[i]+"' type='text' value=''></td>";
-                LibRenderString += "</tr>";
-                LibRenderString += "</tbody>";
-                LibRenderString += "</table>";
-                if (ShowAdvancedOptions) {
-                    LibRenderString += "<div id='LibRenderMetadata"+CurrentLibKeys[i]+"'></div>";
+                    LibRenderString += `<div id="LibRenderMetadata${id}"></div>`;
                 }
             }
             LibRenderString += "</div>";
@@ -506,11 +489,14 @@ class Library { // eslint-disable-line no-unused-vars
             }
             for (let i = 0; i < CurrentLibKeys.length; i++) {
                 document.getElementById("LibCover"+CurrentLibKeys[i]).src = storedValues["LibCover" + CurrentLibKeys[i]];
-                let newChapterHTML = ((storedValues["LibNewChapterCount"+CurrentLibKeys[i]] || 0) == 0)? "" : storedValues["LibNewChapterCount"+CurrentLibKeys[i]] + LibTemplateNewChapter;
+                const count = Number(storedValues["LibNewChapterCount"+CurrentLibKeys[i]]);
+                let newChapterHTML = count > 0 ? count + LibTemplateNewChapter : "";
                 newChapterHTML = "<span class=\"newChapterWraper\">"+newChapterHTML+"</span>";
                 Library.AppendHtmlInDiv(newChapterHTML, document.getElementById("LibNewChapterCount"+CurrentLibKeys[i]), "newChapterWraper");
                 document.getElementById("LibStoryURL"+CurrentLibKeys[i]).value = storedValues["LibStoryURL"+CurrentLibKeys[i]];
-                document.getElementById("LibFilename"+CurrentLibKeys[i]).value = storedValues["LibFilename"+CurrentLibKeys[i]];
+                const filename = document.getElementById("LibFilename"+CurrentLibKeys[i]);
+                filename.value = storedValues["LibFilename"+CurrentLibKeys[i]] ?? "";
+                Library.LibShowTitle(filename);
             }
         }
     }
@@ -1262,7 +1248,12 @@ class Library { // eslint-disable-line no-unused-vars
         Library.LibRenderSavedEpubs();
     }
 
+    static LibShowTitle(input) {
+        document.getElementById("LibTitle" + input.dataset.libepubid).textContent = input.value.replaceAll("_", " ");
+    }
+
     static LibSaveTextURLChange(obj) {
+        if (obj.id.startsWith("LibFilename")) Library.LibShowTitle(obj);
         let LibGetFileAndName = obj.id;
         chrome.storage.local.set({
             [LibGetFileAndName]: obj.value
@@ -1272,12 +1263,11 @@ class Library { // eslint-disable-line no-unused-vars
     static LibShowTextURLWarning(obj) {
         let LibTemplateWarningURLChange = document.getElementById("LibTemplateWarningURLChange").innerHTML;
         let LibWarningElement = document.getElementById("LibURLWarning"+obj.dataset.libepubid);
-        LibWarningElement.innerHTML = "<tr><td style='color:yellow;'></td></tr>";
-        LibWarningElement.firstChild.firstChild.textContent = LibTemplateWarningURLChange;
+        LibWarningElement.textContent = LibTemplateWarningURLChange;
     }
 
     static LibHideTextURLWarning(obj) {
-        document.getElementById("LibURLWarning"+obj.dataset.libepubid).innerHTML = "<tr><td></td></tr>";
+        document.getElementById("LibURLWarning"+obj.dataset.libepubid).textContent = "";
     }
 
     static async LibGetAllLibStorageKeys(Substring, AllStorageKeysList) {
