@@ -241,8 +241,8 @@ class ImageCollector {
     findImageWrappingElement(element) {
         // find "highest" element that is wrapping an image element
         let link = this.findWrappingLink(element);
-        if (link === null) {
-            // image not wrapped in hyperlink, so just return the image itself
+        if (link === null || ImageCollector.isProfileLink(link)) {
+            // Keep support and social links clickable, but index the image by its own URL.
             return element;
         }
         let parent = link;
@@ -255,6 +255,15 @@ class ImageCollector {
 
         // assume all images are wrapped in at least a href
         return link;
+    }
+
+    static isProfileLink(link) {
+        const host = link.hostname?.toLowerCase().replace(/\.$/, "");
+        if (!host || /\.(?:avif|gif|jpe?g|png|svg|webp)$/i.test(link.pathname)) {
+            return false;
+        }
+        // Match site frontends only. Media subdomains can serve extensionless images.
+        return /^(?:(?:www|m|mobile)\.)?(?:ko-fi\.com|patreon\.com|buymeacoffee\.com|paypal\.me|twitter\.com|x\.com|facebook\.com|instagram\.com|discord\.gg|discord\.com|t\.me|youtube\.com|youtu\.be)$/.test(host);
     }
 
     findWrappingLink(element) {
@@ -599,14 +608,21 @@ class ImageCollector {
             let temp = this.selectImageUrlFromImagePage(xhr.responseXML);
             if (temp == null) {
                 if (dataOrigFileUrl != null) {
-                    return await this.findImageFileUrlUsingDataOrigFileUrl(imageInfo);
+                    return await this.findImageFileUrlUsingDataOrigFileUrl(imageInfo, fetchOptions);
                 }
-                if (!this.userPreferences?.disableImageResError?.value) {
-                    let baseUri = xhr.responseXML.baseURI;
-                    let errorMsg = UIText.Error.gotHtmlExpectedImageWarning(baseUri);
-                    ErrorLog.log(errorMsg);
+                const page = fetchOptions?.errorHandler?.parentPageUrl;
+                const warning = UIText.Error.gotHtmlExpectedImageWarning(xhr.responseXML.baseURI);
+                temp = ImageCollector.removeSizeParamsFromWordPressQuery(imageInfo.sourceUrl);
+                this.indexImageUrl(temp, imageInfo.index);
+                const fallback = await HttpClient.wrapFetch(temp, fetchOptions);
+                if (fallback.isHtml()) {
+                    throw new Error(UIText.Error.imageFetchFailed(temp, page, "Expected an image but received HTML"));
                 }
-                temp = imageInfo.sourceUrl;
+                console.warn(warning, {chapterUrl: page, imageUrl: temp});
+                if (!this.libraryDownload && !this.userPreferences?.disableImageResError?.value) {
+                    ErrorLog.log(warning);
+                }
+                return fallback;
             }
             temp = ImageCollector.removeSizeParamsFromWordPressQuery(temp);
             this.indexImageUrl(temp, imageInfo.index);
@@ -619,9 +635,9 @@ class ImageCollector {
         }
     }
 
-    async findImageFileUrlUsingDataOrigFileUrl(imageInfo) {
-        let xhr = await HttpClient.wrapFetch(imageInfo.dataOrigFileUrl);
-        return await this.findImageFileUrl(xhr, imageInfo, null);
+    async findImageFileUrlUsingDataOrigFileUrl(imageInfo, fetchOptions) {
+        let xhr = await HttpClient.wrapFetch(imageInfo.dataOrigFileUrl, fetchOptions);
+        return await this.findImageFileUrl(xhr, imageInfo, null, fetchOptions);
     }
     
     imagesToPackInEpub() {

@@ -51,12 +51,12 @@ var main = (function() {
                 initialMetaInfo = metaInfo;
                 populateMetaInfo(metaInfo);
                 setUiToDefaultState();
+                parser.libraryBatch = libraryBatch;
                 parser.populateUI(dom);
             } catch (error) {
                 ErrorLog.showErrorMessage(error);
             }
             try {
-                parser.libraryBatch = libraryBatch;
                 await parser.onLoadFirstPage(url, dom);
             } catch (error) {
                 ErrorLog.showErrorMessage(error);
@@ -192,13 +192,20 @@ var main = (function() {
         parser.onStartCollecting();
         const timings = parser.timings = {fetch: 0, parse: 0, images: 0};
         const started = performance.now();
-        await parser.fetchContent();
+        const collector = parser.imageCollector;
+        collector.libraryDownload = libclick.dataset.libclick === "yes";
+        try {
+            await parser.fetchContent();
+        } finally {
+            collector.libraryDownload = false;
+        }
         const fetched = performance.now();
         timings.downloadIncludingDelays = fetched - started;
         if (libclick.selection && (util.getSleepController().signal.aborted ||
             libclick.selection.chapters.some(c => libclick.selection.urls.has(c.sourceUrl) && (c.error || !c.isIncludeable)))) {
             throw new Error("Chapter update incomplete. The saved book was left unchanged.");
         }
+        if (libclick.bookId != null) Library.LibStatus(libclick.bookId, "Packing EPUB…");
         let content = await packEpub(metaInfo);
         timings.pack = performance.now() - fetched;
         console.debug("WebToEpub timings (ms)", timings);
@@ -211,6 +218,7 @@ var main = (function() {
         let backgroundDownload = userPreferences.noDownloadPopup.value;
         let fileName = Download.CustomFilename();
         if ("yes" == libclick.dataset.libclick || util.getSleepController().signal.aborted) {
+            if (libclick.bookId != null) Library.LibStatus(libclick.bookId, "Saving to library…");
             await library.LibAddToLibrary(content, fileName, document.getElementById("startingUrlInput").value, overwriteExisting, backgroundDownload, libclick.selection);
         } else {
             await Download.save(content, fileName, overwriteExisting, backgroundDownload);
@@ -510,7 +518,9 @@ var main = (function() {
         document.getElementById("LibPauseToLibrary").hidden = true;
         ChapterUrlsUI.clearChapterUrlsTable();
         CoverImageUI.clearUI();
+        ProgressBar.setMax(1);
         ProgressBar.setValue(0);
+        document.title = "WebToEpub";
         // Clear the selected value so it doesn't look like a parser is selected
         document.getElementById("manuallySelectParserTag").selectedIndex = -1;
     }

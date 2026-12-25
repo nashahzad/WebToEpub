@@ -37,6 +37,7 @@ class Library { // eslint-disable-line no-unused-vars
             MergedEpub = result.blob;
             await Library.LibHandleUpdate(-1, MergedEpub, startingUrlInput,
                 await Library.LibGetFromStorage("LibFilename" + LibidURL), LibidURL, result.added, result.chapterUrls);
+            Library.LibSavedStatus(LibidURL, result.added, selection.urls.size - result.added);
             Library.userPreferences.readingList.setEpub(startingUrlInput, result.lastUrl);
         } else {
             MergedEpub = await Library.LibMergeEpub(PreviousEpubBlob, AddEpub, LibidURL);
@@ -59,6 +60,7 @@ class Library { // eslint-disable-line no-unused-vars
         const {blob, added, chapterUrls} = await LibraryChapterMerge.merge(PreviousEpubBlob, AddEpubBlob);
         await Library.LibHandleUpdate(-1, blob, await Library.LibGetFromStorage("LibStoryURL" + LibidURL),
             await Library.LibGetFromStorage("LibFilename" + LibidURL), LibidURL, added, chapterUrls);
+        Library.LibSavedStatus(LibidURL, added, 0);
         return blob;
     }
 
@@ -230,9 +232,9 @@ class Library { // eslint-disable-line no-unused-vars
             LibTemplateMergeUploadButton = document.getElementById("LibTemplateMergeUploadButton").innerHTML;
             LibTemplateEditMetadataButton = document.getElementById("LibTemplateEditMetadataButton").innerHTML;
             LibTemplateOpenURLButton = document.getElementById("LibTemplateOpenURLButton").innerHTML;
+            LibRenderString += LibraryStoragePanel.markup;
             LibRenderString += "<button id='libdeleteall'>"+document.getElementById("LibTemplateClearLibrary").innerHTML+"</button>";
             LibRenderString += "<button id='libexportall'>"+document.getElementById("LibTemplateExportLibrary").innerHTML+"</button>";
-            LibRenderString += "<button id='libMigrateBooks'>Copy books to IndexedDB</button><span id='libMigrationStatus' role='status'></span>";
             LibRenderString += "<label data-libbuttonid='LibImportLibraryButton' data-libepubid='' id='LibImportLibraryLabel' for='LibImportLibraryFile' style='cursor: pointer;'>";
             LibRenderString += "<button id='LibImportLibraryButton' style='pointer-events: none;'>"+document.getElementById("LibTemplateImportEpubButton").innerHTML+"</button></label>";
             LibRenderString += "<input type='file' data-libepubid='LibImportLibrary' id='LibImportLibraryFile' hidden>";
@@ -289,6 +291,7 @@ class Library { // eslint-disable-line no-unused-vars
                             <h3 id="LibTitle${id}"></h3>
                             <span id="LibNewChapterCount${id}"></span>
                         </div>
+                        <div role="status" id="LibStatus${id}" hidden></div>
                         <div class="libraryActions">
                             ${button("LibUpdateNewChapter", LibTemplateUpdateNewChapter)}
                             ${button("LibChooseChapters", "Choose chapters…")}
@@ -327,7 +330,7 @@ class Library { // eslint-disable-line no-unused-vars
             if (ShowAdvancedOptions) {
                 document.getElementById("libdeleteall").addEventListener("click", function() {Library.Libdeleteall();});
                 document.getElementById("libexportall").addEventListener("click", function() {Library.Libexportall();});
-                document.getElementById("libMigrateBooks").addEventListener("click", () => Library.LibMigrateBooks());
+                new LibraryStoragePanel(document.getElementById("libStoragePanel")).connect();
                 document.getElementById("LibImportLibraryLabel").addEventListener("mouseover", function() {Library.LibMouseoverButtonUpload(this);});
                 document.getElementById("LibImportLibraryLabel").addEventListener("mouseout", function() {Library.LibMouseoutButtonUpload(this);});
                 document.getElementById("LibImportLibraryFile").addEventListener("change", function() {Library.LibHandelImport(this);});
@@ -350,6 +353,30 @@ class Library { // eslint-disable-line no-unused-vars
         Library.LibBindCards(LibRenderResult.firstElementChild);
     }
 
+    static LibStatus(id, message, saved = false) {
+        const status = document.getElementById("LibStatus" + id);
+        if (!status) return;
+        status.dataset.saved = String(saved);
+        status.textContent = message;
+        status.hidden = !message;
+    }
+
+    static LibSavedStatus(id, added, refreshed) {
+        Library.LibStatus(id, `Saved to library · ${added} added · ${refreshed} refreshed`, true);
+    }
+
+    static async LibRunUpdate(action) {
+        const id = action.bookId;
+        Library.LibStatus(id, "Fetching chapters…");
+        try {
+            await main.fetchContentAndPackEpub.call(action);
+        } finally {
+            if (document.getElementById("LibStatus" + id)?.dataset.saved !== "true") {
+                Library.LibStatus(id, "Update incomplete · Save could not be confirmed");
+            }
+        }
+    }
+
     static LibRenderCount(id, count) {
         const badge = document.getElementById("LibNewChapterCount" + id);
         badge.replaceChildren();
@@ -357,6 +384,8 @@ class Library { // eslint-disable-line no-unused-vars
             const span = document.createElement("span");
             span.className = "newChapterWraper";
             span.textContent = count + document.getElementById("LibTemplateNewChapter").textContent;
+            if (document.getElementById("LibStatus" + id)) span.textContent += " since last download";
+            span.title = "Chapters already saved in the library since the last EPUB download";
             badge.append(span);
         }
     }
@@ -874,10 +903,11 @@ class Library { // eslint-disable-line no-unused-vars
 
     static async LibChooseChapters(id) {
         Library.LibClearFields();
+        Library.LibStatus(id, "");
         try {
             let url = await Library.LibGetFromStorage("LibStoryURL" + id);
             document.getElementById("startingUrlInput").value = url;
-            let action = {dataset: {libclick: "yes"}};
+            let action = {dataset: {libclick: "yes"}, bookId: id};
             await main.onLoadAndAnalyseButtonClick.call(action);
             let parser = main.getCurrentParser();
             if (!parser?.state.webPages.size) {
@@ -885,7 +915,7 @@ class Library { // eslint-disable-line no-unused-vars
             }
             action.selection = await Library.LibSelectChapters(parser, id);
             if (!action.selection) return;
-            await main.fetchContentAndPackEpub.call(action);
+            await Library.LibRunUpdate(action);
         } catch (error) {
             ErrorLog.showErrorMessage(error);
         } finally {
@@ -898,14 +928,23 @@ class Library { // eslint-disable-line no-unused-vars
         let LibGetURL = ["LibStoryURL" + objbtn.dataset.libepubid];
         Library.LibClearFields();
         let obj = {};
+        obj.bookId = objbtn.dataset.libepubid;
+        Library.LibStatus(obj.bookId, "");
         obj.dataset = {};
         obj.dataset.libclick = "yes";
         document.getElementById("startingUrlInput").value = await Library.LibGetFromStorage(LibGetURL);
         await main.onLoadAndAnalyseButtonClick.call(obj);
         try {
             const parser = main.getCurrentParser();
-            if (!parser || ![...parser.state.webPages.values()].some(c => c.isIncludeable)) return;
-            await main.fetchContentAndPackEpub.call(obj);
+            if (!parser?.state.webPages.size) {
+                Library.LibStatus(obj.bookId, "Could not load the chapter list");
+                return;
+            }
+            if (![...parser.state.webPages.values()].some(c => c.isIncludeable)) {
+                Library.LibStatus(obj.bookId, "No new chapters selected for download");
+                return;
+            }
+            await Library.LibRunUpdate(obj);
         } catch (error) {
             ErrorLog.showErrorMessage(error);
         } finally {
@@ -1336,10 +1375,10 @@ class Library { // eslint-disable-line no-unused-vars
         });
     }
 
-    static async LibReadLegacyBlob(id) {
+    static async LibReadLegacyBlob(id, snapshot) {
         const epubKey = "LibEpub" + id;
         const journalKey = "LibPending" + id;
-        const stored = await Library.LibGetFromStorageArray([epubKey, journalKey]);
+        const stored = snapshot ?? await Library.LibGetFromStorageArray([epubKey, journalKey]);
         const marker = stored[epubKey];
         await Library.LibRecoverEpubWrite(id, marker, stored[journalKey]).catch(console.warn);
         if (typeof marker !== "string") throw new Error("No saved EPUB for book " + id);
@@ -1434,6 +1473,7 @@ class Library { // eslint-disable-line no-unused-vars
                 }
             }
             result.textContent = " " + (done - failed.length) + " of " + done + " in IndexedDB. Originals retained.";
+            result.dispatchEvent(new Event("migrationcomplete"));
             if (failed.length) ErrorLog.showErrorMessage("Could not copy books\n" + failed.join("\n"));
         } catch (error) {
             ErrorLog.showErrorMessage(error);

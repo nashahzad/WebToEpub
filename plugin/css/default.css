@@ -336,6 +336,29 @@ button {
 #inputSection #hiddenBibSection > table td:first-child { width: auto; }
 #hiddenBibSection input[type=checkbox] { width: auto; accent-color: #4874d5; }
 
+#libStoragePanel {
+    padding: 14px;
+    margin: 14px 0;
+    border: 1px solid var(--control-border);
+    border-radius: 10px;
+}
+#libStoragePanel h3 { margin: 0 0 10px; }
+.libraryStorageStats {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+}
+.libraryStorageStats div {
+    padding: 10px;
+    background: var(--control-fill);
+    border-radius: 6px;
+}
+.libraryStorageStats strong { display: block; font-size: 16px; }
+#libStoragePanel p { margin: 8px 0; }
+#libStoragePanel ul { max-height: 10em; overflow: auto; overflow-wrap: anywhere; }
+#LibRenderResult #libVerifyBooks { background: #325ec5; color: white; }
+#LibRenderResult #libRemoveOriginals:enabled { border-color: #de6565; }
+
 .libraryToolbar, .libraryHeading, .libraryActions, .libraryUrl {
     display: flex;
     align-items: center;
@@ -362,6 +385,9 @@ button {
     object-fit: contain;
     border-radius: 6px;
     align-self: center;
+}
+.libraryHeading {
+    flex-wrap: wrap;
 }
 .libraryHeading h3 {
     font-size: 15px;

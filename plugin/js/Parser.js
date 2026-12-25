@@ -214,7 +214,7 @@ class Parser {
 
         CoverImageUI.showCoverImageUrlInput(true);
         let coverUrl = this.findCoverImageUrl(dom);
-        CoverImageUI.setCoverImageUrl(coverUrl);
+        CoverImageUI.setCoverImageUrl(coverUrl, !this.libraryBatch);
         this.populateUIImpl();
     }
 
@@ -504,12 +504,12 @@ class Parser {
             if (clone) {
                 this.cleanInformationNode(clone);
             }
-            if (clone != null) {
-                infoDiv.appendChild(clone);
-            }
+            // Adoption into the popup document can start image requests even
+            // for detached elements. Strip information-page images first.
+            if (!clone || clone.localName === "img") continue;
+            if (clone.querySelectorAll) util.removeChildElementsMatchingSelector(clone, "img");
+            infoDiv.appendChild(clone);
         }
-        // this "page" doesn't go through image collector, so strip images
-        util.removeChildElementsMatchingSelector(infoDiv, "img");
     }
 
     cleanInformationNode(node) {     // eslint-disable-line no-unused-vars

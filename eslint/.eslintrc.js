@@ -78,6 +78,7 @@ module.exports = {
         "Library": "readonly",
         "ChapterTabLoader": "readonly",
         "LibraryBlobStore": "readonly",
+        "LibraryStoragePanel": "readonly",
         "LibraryChapterPicker": "readonly",
         "LibraryChapterMerge": "readonly",
         "MadaraParser": "readonly",

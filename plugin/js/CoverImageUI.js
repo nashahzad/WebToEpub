@@ -149,13 +149,15 @@ class CoverImageUI { // eslint-disable-line no-unused-vars
     /** set URL of image to use for cover, or NULL if no cover
     * @public
     */
-    static setCoverImageUrl(url) {
+    static setCoverImageUrl(url, preview = true) {
         let inputUrl = CoverImageUI.getCoverImageUrlInput();
         if (inputUrl.onchange == null) {
             inputUrl.onchange = CoverImageUI.showSampleImg;
         }
         inputUrl.value = url;
-        CoverImageUI.getSampleCoverImg().src = url;
+        const sample = CoverImageUI.getSampleCoverImg();
+        if (preview && url) sample.src = url;
+        else sample.removeAttribute("src");
     }
 
     /** @private */
