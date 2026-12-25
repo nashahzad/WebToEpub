@@ -531,7 +531,12 @@ class Parser {
             chapters = this.cleanWebPageUrls(chapters);
             chapters?.forEach(chapter => chapter.title = chapter.title?.trim());
             await this.userPreferences.readingList.deselectOldChapters(url, chapters);
-            chapterUrlsUI.populateChapterUrlsTable(chapters);
+            if (this.libraryBatch) {
+                for (const chapter of chapters) chapter.isIncludeable ??= true;
+                ChapterUrlsUI.getPleaseWaitMessageRow().hidden = true;
+            } else {
+                chapterUrlsUI.populateChapterUrlsTable(chapters);
+            }
             if (0 < chapters.length) {
                 if (chapters[0].sourceUrl === url) {
                     chapters[0].rawDom = firstPageDom;
@@ -540,7 +545,7 @@ class Parser {
                 ProgressBar.setValue(0);
             }
             this.state.setPagesToFetch(chapters);
-            chapterUrlsUI.connectButtonHandlers();
+            if (!this.libraryBatch) chapterUrlsUI.connectButtonHandlers();
         } catch (err) {
             ErrorLog.showErrorMessage(err);
         }
@@ -643,7 +648,9 @@ class Parser {
         ChapterUrlsUI.showDownloadState(webPage.row, ChapterUrlsUI.DOWNLOAD_STATE_DOWNLOADING);
         let pageParser = webPage.parser;
         try {
+            const started = performance.now();
             let webPageDom = await pageParser.fetchChapter(webPage.sourceUrl);
+            const fetched = performance.now();
             delete webPage.error;
             webPage.rawDom = webPageDom;
             pageParser.preprocessRawDom(webPageDom);
@@ -653,7 +660,13 @@ class Parser {
                 let errorMsg = UIText.Error.errorContentNotFound(webPage.sourceUrl);
                 throw new Error(errorMsg);
             }
-            return pageParser.fetchImagesUsedInDocument(content, webPage);
+            const parsed = performance.now();
+            await pageParser.fetchImagesUsedInDocument(content, webPage);
+            if (this.timings) {
+                this.timings.fetch += fetched - started;
+                this.timings.parse += parsed - fetched;
+                this.timings.images += performance.now() - parsed;
+            }
         } catch (error) {
             if (this.userPreferences.skipChaptersThatFailFetch.value) {
                 ErrorLog.log(error);
@@ -830,7 +843,7 @@ class Parser {
         if (0 < chapters.length) {
             chapterUrlsUI.showTocProgress(chapters);
         }
-        for (let url of urlsOfTocPages) {
+        for (let url of new Set(urlsOfTocPages)) {
             await this.rateLimitDelay();
             let newDom = (await HttpClient.wrapFetch(url, wrapOptions)).responseXML;
             let partialList = extractPartialChapterList(newDom);
@@ -844,7 +857,10 @@ class Parser {
         let chapters = chaptersFromDom(dom);
         chapterUrlsUI.showTocProgress(chapters);
         let url = nextTocPageUrl(dom, chapters, chapters);
+        const visited = new Set();
         while (url != null) {
+            if (visited.has(String(url))) break;
+            visited.add(String(url));
             await this.rateLimitDelay();
             dom = (await HttpClient.wrapFetch(url)).responseXML;
             let partialList = chaptersFromDom(dom);

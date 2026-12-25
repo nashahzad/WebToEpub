@@ -3,7 +3,6 @@
 */
 "use strict";
 
-var LibFileReader = new FileReader();
 
 class Library { // eslint-disable-line no-unused-vars
     constructor() {
@@ -14,7 +13,6 @@ class Library { // eslint-disable-line no-unused-vars
     }
     
     async LibAddToLibrary(AddEpub, fileName, startingUrlInput, overwriteExisting, backgroundDownload, selection) {
-        Library.LibShowLoadingText();
         Library.userPreferences.readingList.addEpub(document.getElementById("startingUrlInput").value);
         let LibidURL = await Library.LibFindStoryId(startingUrlInput);
         if (selection && LibidURL !== selection.id) {
@@ -38,15 +36,14 @@ class Library { // eslint-disable-line no-unused-vars
             let result = await LibraryChapterMerge.merge(PreviousEpubBlob, AddEpub, selection);
             MergedEpub = result.blob;
             await Library.LibHandleUpdate(-1, MergedEpub, startingUrlInput,
-                await Library.LibGetFromStorage("LibFilename" + LibidURL), LibidURL, result.added);
+                await Library.LibGetFromStorage("LibFilename" + LibidURL), LibidURL, result.added, result.chapterUrls);
             Library.userPreferences.readingList.setEpub(startingUrlInput, result.lastUrl);
         } else {
             MergedEpub = await Library.LibMergeEpub(PreviousEpubBlob, AddEpub, LibidURL);
         }
         if (document.getElementById("LibDownloadEpubAfterUpdateCheckbox").checked) {
-            chrome.storage.local.set({
-                ["LibNewChapterCount" + LibidURL]: "-1"
-            });
+            await Library.LibSetStorageOrThrow({["LibNewChapterCount" + LibidURL]: 0}, "download count");
+            if (document.getElementById("LibNewChapterCount" + LibidURL)) Library.LibRenderCount(LibidURL, 0);
             fileName = EpubPacker.addExtensionIfMissing(await Library.LibGetFromStorage("LibFilename" + LibidURL));
             if (Download.isFileNameIllegalOnWindows(fileName)) {
                 ErrorLog.showErrorMessage(UIText.Error.errorIllegalFileName(fileName, Download.illegalWindowsFileNameChars));
@@ -58,170 +55,27 @@ class Library { // eslint-disable-line no-unused-vars
         }
     }
 
-    static LibHighestFileNumber(Content, Regex, String) {
-        let array = Content.map(a => a = a.filename).filter(a => a.match(Regex)).map(a => a = parseInt(a.substring(String.length, String.length + 4)));
-        return Math.max(...array);
-    }
-
     static async LibMergeEpub(PreviousEpubBlob, AddEpubBlob, LibidURL) {
-        Library.LibShowLoadingText();
-
-        let PreviousEpubReader = new zip.BlobReader(PreviousEpubBlob);
-        let PreviousEpubZip = new zip.ZipReader(PreviousEpubReader, {useWebWorkers: false});
-        let PreviousEpubContent = await PreviousEpubZip.getEntries();
-        PreviousEpubContent = PreviousEpubContent.filter(a => a.directory == false);
-
-        let AddEpubReader = await new zip.BlobReader(AddEpubBlob);
-        let AddEpubZip = new zip.ZipReader(AddEpubReader, {useWebWorkers: false});
-        let AddEpubContent = await AddEpubZip.getEntries();
-        AddEpubContent = AddEpubContent.filter(a => a.directory == false);
-
-        let MergedEpubWriter = new zip.BlobWriter("application/epub+zip");
-        let MergedEpubZip = new zip.ZipWriter(MergedEpubWriter,{useWebWorkers: false,compressionMethod: 8, extendedTimestamp: false});
-        //Copy PreviousEpub in MergedEpub
-        for (let element of PreviousEpubContent.filter(a => a.filename != "OEBPS/content.opf" && a.filename != "OEBPS/toc.ncx" && a.filename != "OEBPS/toc.xhtml")) {
-            if (element.filename == "mimetype") {
-                MergedEpubZip.add(element.filename, new zip.TextReader(await element.getData(new zip.TextWriter())), {compressionMethod: 0});
-                continue;
-            }
-            let copyOptions = util.isPrecompressedImageFileName(element.filename) ? {compressionMethod: 0} : undefined;
-            MergedEpubZip.add(element.filename, new zip.BlobReader(await element.getData(new zip.BlobWriter())), copyOptions);
-        }
-
-        let ImagenumberPreviousEpub = Library.LibHighestFileNumber(PreviousEpubContent, new RegExp("OEBPS/Images/[0-9]{4}"), "OEBPS/Images/") + 1;
-        let TextnumberPreviousEpub = Library.LibHighestFileNumber(PreviousEpubContent, new RegExp("OEBPS/Text/[0-9]{4}"), "OEBPS/Text/") + 1;
-
-        let AddEpubImageFolder = AddEpubContent.filter(a => a.filename.match(new RegExp("OEBPS/Images/[0-9]{4}")));
-        let AddEpubImageFolderFilenames = AddEpubImageFolder.map(a => a = a.filename).sort();
-        let AddEpubTextFolder = AddEpubContent.filter(a => a.filename.match(new RegExp("OEBPS/Text/[0-9]{4}")));
-        let ImagenumberAddEpubIndex = 1;
-        let TextnumberAddEpub = 0;
-        let NewChapter = 0;
-        if (AddEpubTextFolder.filter( a => a.filename == "OEBPS/Text/0000_Information.xhtml").length != 0) {
-            TextnumberAddEpub++;
-        }
-        let AddEpubTextFile;
-        let AddEpubImageFile;
-        let PreviousEpubContentText = await PreviousEpubContent.filter( a => a.filename == "OEBPS/content.opf")[0].getData(new zip.TextWriter());
-        let PreviousEpubTocText = await PreviousEpubContent.filter( a => a.filename == "OEBPS/toc.ncx")[0].getData(new zip.TextWriter());
-        let PreviousEpubTocEpub3Text =  await (PreviousEpubContent.filter( a => a.filename == "OEBPS/toc.xhtml"))?.[0]?.getData(new zip.TextWriter());
-        let AddEpubContentText = await AddEpubContent.filter( a => a.filename == "OEBPS/content.opf")[0].getData(new zip.TextWriter());
-        let AddEpubTocText = await AddEpubContent.filter( a => a.filename == "OEBPS/toc.ncx")[0].getData(new zip.TextWriter());
-
-        let regex1, regex2, regex3, regex4, string1, string2, string3, string4;
-        // eslint-disable-next-line
-        while ((AddEpubTextFile = AddEpubTextFolder.filter(a => a.filename.match(new RegExp("^OEBPS/Text/" + ("0000"+TextnumberAddEpub).slice(-4)+".+\.xhtml")))).length != 0) {
-
-            AddEpubTextFile = AddEpubTextFile[0];
-            let AddEpubTextFilestring = await AddEpubTextFile.getData(new zip.TextWriter());
-            // eslint-disable-next-line
-            while ((AddEpubImageFile = AddEpubImageFolder.filter(a => a.filename == AddEpubImageFolderFilenames[ImagenumberAddEpubIndex])).length != 0) {
-                AddEpubImageFile = AddEpubImageFile[0];
-                let ImagenumberAddEpub = parseInt(AddEpubImageFile.filename.substring(13, 17));
-                if (AddEpubTextFilestring.search(AddEpubImageFile.filename.replace("OEBPS/", ""))==-1) {
-                    break;
-                }
-                // eslint-disable-next-line
-                let mergedImageName = AddEpubImageFile.filename.replace(("0000"+ImagenumberAddEpub).slice(-4),("0000"+ImagenumberPreviousEpub).slice(-4));
-                // eslint-disable-next-line
-                MergedEpubZip.add(mergedImageName, new zip.BlobReader(await AddEpubImageFile.getData(new zip.BlobWriter())), util.isPrecompressedImageFileName(mergedImageName) ? {compressionMethod: 0} : undefined);
-                AddEpubTextFilestring = AddEpubTextFilestring.replace(AddEpubImageFile.filename.replace("OEBPS", ""), AddEpubImageFile.filename.replace("OEBPS", "").replace(("/Images/0000"+ImagenumberAddEpub).slice(-4), ("/Images/0000"+ImagenumberPreviousEpub).slice(-4)));
-                // eslint-disable-next-line
-                regex1 = new RegExp('<dc:source id="id.image'+(("0000"+ImagenumberAddEpub).slice(-4))+'">'+".+?<\/dc:source>");
-                regex2 = ("0000"+ImagenumberAddEpub).slice(-4);
-                string1 = "</metadata>";
-                string2 = ("0000"+ImagenumberPreviousEpub).slice(-4);
-                PreviousEpubContentText = Library.LibManipulateContentFromTO(AddEpubContentText, PreviousEpubContentText, regex1, string1, regex2, string2);
-                // eslint-disable-next-line
-                regex1 = new RegExp('<item href="Images\/'+(("0000"+ImagenumberAddEpub).slice(-4))+".+?\/>");
-                // eslint-disable-next-line
-                regex2 = new RegExp("Images\/"+(("0000"+ImagenumberAddEpub).slice(-4))+"");
-                // eslint-disable-next-line
-                regex3 = new RegExp('id="image'+(("0000"+ImagenumberAddEpub).slice(-4)));
-                string1 = "</manifest>";
-                string2 = "Images/"+(("0000"+ImagenumberPreviousEpub).slice(-4));
-                // eslint-disable-next-line
-                string3 = 'id="image'+(("0000"+ImagenumberPreviousEpub).slice(-4));
-                PreviousEpubContentText = Library.LibManipulateContentFromTO(AddEpubContentText, PreviousEpubContentText, regex1, string1, regex2, string2, regex3, string3);
-                ImagenumberAddEpubIndex++;
-                ImagenumberPreviousEpub++;
-            }
-            let newChaptername = AddEpubTextFile.filename.replace(("0000"+TextnumberAddEpub).slice(-4),("0000"+TextnumberPreviousEpub).slice(-4));
-            MergedEpubZip.add(newChaptername, new zip.TextReader(AddEpubTextFilestring));
-            // eslint-disable-next-line
-            regex1 = new RegExp('<dc:source id="id.xhtml'+(("0000"+TextnumberAddEpub).slice(-4))+'">'+".+?<\/dc:source>");
-            regex2 = ("0000"+TextnumberAddEpub).slice(-4);
-            string1 = "</metadata>";
-            string2 = ("0000"+TextnumberPreviousEpub).slice(-4);
-            PreviousEpubContentText = Library.LibManipulateContentFromTO(AddEpubContentText, PreviousEpubContentText, regex1, string1, regex2, string2);
-            // eslint-disable-next-line
-            regex1 = new RegExp('<item href="Text\/'+(("0000"+TextnumberAddEpub).slice(-4))+".+?\/>");
-            // eslint-disable-next-line
-            regex2 = new RegExp("Text\/"+(("0000"+TextnumberAddEpub).slice(-4))+"");
-            // eslint-disable-next-line
-            regex3 = new RegExp('id="xhtml'+(("0000"+TextnumberAddEpub).slice(-4)));
-            string1 = "</manifest>";
-            string2 = "Text/"+(("0000"+TextnumberPreviousEpub).slice(-4));
-            // eslint-disable-next-line
-            string3 = 'id="xhtml'+(("0000"+TextnumberPreviousEpub).slice(-4));
-            PreviousEpubContentText = Library.LibManipulateContentFromTO(AddEpubContentText, PreviousEpubContentText, regex1, string1, regex2, string2, regex3, string3);
-            // eslint-disable-next-line
-            regex1 = new RegExp('<itemref idref="xhtml'+(("0000"+TextnumberAddEpub).slice(-4))+'"\/>');
-            regex2 = new RegExp("xhtml"+(("0000"+TextnumberAddEpub).slice(-4))+"");
-            string1 = "</spine>";
-            string2 = "xhtml"+(("0000"+TextnumberPreviousEpub).slice(-4));
-            PreviousEpubContentText = Library.LibManipulateContentFromTO(AddEpubContentText, PreviousEpubContentText, regex1, string1, regex2, string2);
-            // eslint-disable-next-line
-            regex1 = new RegExp('<navPoint id="body'+(("0000"+(TextnumberAddEpub+1)).slice(-4))+'".+?<\/navPoint>');
-            regex2 = new RegExp("body"+(("0000"+(TextnumberAddEpub+1)).slice(-4))+"");
-            // eslint-disable-next-line
-            regex3 = new RegExp('playOrder="'+(TextnumberAddEpub+1)+'"');
-            // eslint-disable-next-line
-            regex4 = new RegExp('<content src="'+AddEpubTextFile.filename.slice(6)+'"\/>');
-            string1 = "</navMap>";
-            string2 = "body"+(("0000"+(TextnumberPreviousEpub+1)).slice(-4));
-            // eslint-disable-next-line
-            string3 = 'playOrder="'+(TextnumberPreviousEpub+1)+'"';
-            // eslint-disable-next-line
-            string4 = '<content src="' + newChaptername.slice(6) + '"/>';
-            PreviousEpubTocText = Library.LibManipulateContentFromTO(AddEpubTocText, PreviousEpubTocText, regex1, string1, regex2, string2, regex3, string3, regex4, string4);
-            if (PreviousEpubTocEpub3Text != null) {
-                string1 = "</ol></nav>";
-                regex2 = new RegExp(".+<text>");
-                regex3 = new RegExp("</text>.+");
-                string2 = "<li><a href=\""+ newChaptername.slice(6) + "\">"+AddEpubTocText.match(regex1)[0].replace(regex2, "").replace(regex3, "")+"</a></li>";
-                PreviousEpubTocEpub3Text = PreviousEpubTocEpub3Text.replace(string1, string2+string1);
-            }
-            TextnumberPreviousEpub++;
-            TextnumberAddEpub++;
-            NewChapter++;
-        }
-        MergedEpubZip.add("OEBPS/content.opf", new zip.TextReader(PreviousEpubContentText));
-        MergedEpubZip.add("OEBPS/toc.ncx", new zip.TextReader(PreviousEpubTocText));
-        if (PreviousEpubTocEpub3Text != null) {
-            MergedEpubZip.add("OEBPS/toc.xhtml", new zip.TextReader(PreviousEpubTocEpub3Text));
-        }
-        let content = await MergedEpubZip.close();
-        Library.LibHandleUpdate(-1, content, await Library.LibGetFromStorage("LibStoryURL" + LibidURL), await Library.LibGetFromStorage("LibFilename" + LibidURL), LibidURL, NewChapter);
-        return content;
+        const {blob, added, chapterUrls} = await LibraryChapterMerge.merge(PreviousEpubBlob, AddEpubBlob);
+        await Library.LibHandleUpdate(-1, blob, await Library.LibGetFromStorage("LibStoryURL" + LibidURL),
+            await Library.LibGetFromStorage("LibFilename" + LibidURL), LibidURL, added, chapterUrls);
+        return blob;
     }
 
-    static LibManipulateContentFromTO(ContentFrom = "", ContentTo = "", regexFrom1 = "", stringTo1 = "", regexFrom2 = "", stringTo2 = "", regexFrom3 = "", stringTo3 = "", regexFrom4 = "", stringTo4 = "") {
-        return ContentTo.replace(stringTo1, ContentFrom.match(regexFrom1)[0].replace(regexFrom2, stringTo2).replace(regexFrom3, stringTo3).replace(regexFrom4, stringTo4)+stringTo1);
-    }
-
-    static async LibSaveCoverImgInStorage(idfromepub) {
+    static async LibSaveCoverImgInStorage(idfromepub, epubBlob) {
+        let EpubZip;
         try {
             if (await Library.LibGetFromStorage("LibCover" + idfromepub) != null) {
                 return;
             }
-            let epubBlob = await Library.LibGetEpubBlob(idfromepub);
             let EpubReader = new zip.BlobReader(epubBlob);
-            let EpubZip = new zip.ZipReader(EpubReader, {useWebWorkers: false});
+            EpubZip = new zip.ZipReader(EpubReader, {useWebWorkers: false});
             let EpubContent =  await EpubZip.getEntries();
             EpubContent = EpubContent.filter(a => a.directory == false);
 
-            let Coverxml = await EpubContent.filter( a => a.filename == "OEBPS/Text/Cover.xhtml")[0].getData(new zip.TextWriter());
+            const coverEntry = EpubContent.find(a => a.filename === "OEBPS/Text/Cover.xhtml");
+            if (!coverEntry) throw new Error("No cover available");
+            let Coverxml = await coverEntry.getData(new zip.TextWriter());
             let CoverimgPath = "OEBPS"+Coverxml.match(/"..\/Images\/000.+?"/)[0].replace(/"../,"").replace("\"","");
             let Coverimage = await EpubContent.filter( a => a.filename == CoverimgPath)[0].getData(new zip.Data64URIWriter());
 
@@ -243,6 +97,8 @@ class Library { // eslint-disable-line no-unused-vars
                     ["LibCover" + idfromepub]: no_cover_svg
                 }, resolve);
             });
+        } finally {
+            await EpubZip?.close();
         }
     }
 
@@ -289,7 +145,8 @@ class Library { // eslint-disable-line no-unused-vars
     static async LibCreateStorageIDs(AppendID) {
         let LibArray = [];
         if (AppendID == undefined) {
-            let CurrentLibKeys = await Library.LibGetAllLibStorageKeys("LibEpub");
+            const keys = chrome.storage.local.getKeys ? await chrome.storage.local.getKeys() : undefined;
+            let CurrentLibKeys = await Library.LibGetAllLibStorageKeys("LibEpub", keys);
             for (let i = 0; i < CurrentLibKeys.length; i++) {
                 LibArray.push(CurrentLibKeys[i].replace("LibEpub",""));
             }
@@ -300,9 +157,7 @@ class Library { // eslint-disable-line no-unused-vars
             }
             LibArray.push(AppendID);
         }
-        chrome.storage.local.set({
-            ["LibArray"]: LibArray
-        });
+        await Library.LibSetStorageOrThrow({LibArray}, "library IDs");
     }
 
     static async LibRemoveStorageIDs(RemoveID) {
@@ -312,9 +167,7 @@ class Library { // eslint-disable-line no-unused-vars
             return Library.LibGetStorageIDs();
         }
         LibArray = LibArray.filter(a => a != RemoveID);
-        chrome.storage.local.set({
-            ["LibArray"]: LibArray
-        });
+        await Library.LibSetStorageOrThrow({LibArray}, "library IDs");
     }
 
     static async LibGetStorageIDs() {
@@ -328,8 +181,26 @@ class Library { // eslint-disable-line no-unused-vars
 
     static async LibRenderSavedEpubs() {
         let LibArray = await Library.LibGetStorageIDs();
+        const lazy = typeof IntersectionObserver !== "undefined";
         let storedValues = await Library.LibGetFromStorageArray(
-            LibArray.flatMap(id => ["LibCover" + id, "LibNewChapterCount" + id, "LibStoryURL" + id, "LibFilename" + id]));
+            LibArray.flatMap(id => ["LibNewChapterCount" + id, "LibStoryURL" + id, "LibFilename" + id,
+                ...(lazy ? [] : ["LibCover" + id])]));
+        Library.coverObserver?.disconnect();
+        if (lazy) {
+            Library.coverObserver = new IntersectionObserver(async (entries, observer) => {
+                const visible = entries.filter(entry => entry.isIntersecting).map(entry => entry.target);
+                if (!visible.length) return;
+                visible.forEach(img => observer.unobserve(img));
+                try {
+                    const covers = await Library.LibGetFromStorageArray(visible.map(img => img.id));
+                    for (const img of visible) {
+                        if (img.isConnected && covers[img.id]) img.src = covers[img.id];
+                    }
+                } catch (error) {
+                    console.warn("Could not load library covers", error);
+                }
+            }, {rootMargin: "400px"});
+        }
         let ShowAdvancedOptions = document.getElementById("LibShowAdvancedOptionsCheckbox").checked;
         let ShowCompactView = document.getElementById("LibShowCompactViewCheckbox").checked;
         let CurrentLibKeys = LibArray;
@@ -339,7 +210,6 @@ class Library { // eslint-disable-line no-unused-vars
         let LibTemplateSearchNewChapter = document.getElementById("LibTemplateSearchNewChapter").innerHTML;
         let LibTemplateUpdateNewChapter = document.getElementById("LibTemplateUpdateNewChapter").innerHTML;
         let LibTemplateDownload = document.getElementById("LibTemplateDownload").innerHTML;
-        let LibTemplateNewChapter = document.getElementById("LibTemplateNewChapter").innerHTML;
         let LibTemplateURL = document.getElementById("LibTemplateURL").innerHTML;
         let LibTemplateFilename = document.getElementById("LibTemplateFilename").innerHTML;
         let LibTemplateMergeUploadButton = "";
@@ -400,16 +270,7 @@ class Library { // eslint-disable-line no-unused-vars
             LibRenderString += "</div>";
             Library.AppendHtmlInDiv(LibRenderString, LibRenderResult, "LibDivRenderWraper");
             document.getElementById("libupdateall").addEventListener("click", function() {Library.Libupdateall();});
-            for (let i = 0; i < CurrentLibKeys.length; i++) {
-                document.getElementById("LibCover"+CurrentLibKeys[i]).addEventListener("click", function() {Library.LibDownload(this);});
-            }
-            for (let i = 0; i < CurrentLibKeys.length; i++) {
-                document.getElementById("LibCover"+CurrentLibKeys[i]).src = storedValues["LibCover" + CurrentLibKeys[i]];
-                const count = Number(storedValues["LibNewChapterCount"+CurrentLibKeys[i]]);
-                let newChapterHTML = count > 0 ? count + LibTemplateNewChapter : "";
-                newChapterHTML = "<span class=\"newChapterWraper\">"+newChapterHTML+"</span>";
-                Library.AppendHtmlInDiv(newChapterHTML, document.getElementById("LibNewChapterCount"+CurrentLibKeys[i]), "newChapterWraper");
-            }
+            for (const id of CurrentLibKeys) Library.LibPopulateCover(id, storedValues);
         } else {
             for (const id of CurrentLibKeys) {
                 const button = (action, label) => `<button data-libepubid="${id}" id="${action}${id}">${label}</button>`;
@@ -468,36 +329,66 @@ class Library { // eslint-disable-line no-unused-vars
                 document.getElementById("LibAddListToLibraryButtonPaused").addEventListener("click", function() {Library.LibAddListToLibraryPaused();});
             }
             for (let i = 0; i < CurrentLibKeys.length; i++) {
-                document.getElementById("LibDeleteEpub"+CurrentLibKeys[i]).addEventListener("click", function() {Library.LibDeleteEpub(this);});
-                document.getElementById("LibUpdateNewChapter"+CurrentLibKeys[i]).addEventListener("click", function() {Library.LibUpdateNewChapter(this);});
-                document.getElementById("LibChooseChapters"+CurrentLibKeys[i]).addEventListener("click", function() {Library.LibChooseChapters(this.dataset.libepubid);});
-                document.getElementById("LibDownload"+CurrentLibKeys[i]).addEventListener("click", function() {Library.LibDownload(this);});
-                document.getElementById("LibStoryURL"+CurrentLibKeys[i]).addEventListener("change", function() {Library.LibSaveTextURLChange(this);});
-                document.getElementById("LibStoryURL"+CurrentLibKeys[i]).addEventListener("focusin", function() {Library.LibShowTextURLWarning(this);});
-                document.getElementById("LibStoryURL"+CurrentLibKeys[i]).addEventListener("focusout", function() {Library.LibHideTextURLWarning(this);});
-                document.getElementById("LibFilename"+CurrentLibKeys[i]).addEventListener("change", function() {Library.LibSaveTextURLChange(this);});
-                if (ShowAdvancedOptions) {
-                    document.getElementById("LibChangeOrderUp"+CurrentLibKeys[i]).addEventListener("click", function() {Library.LibChangeOrderUp(this);});
-                    document.getElementById("LibChangeOrderDown"+CurrentLibKeys[i]).addEventListener("click", function() {Library.LibChangeOrderDown(this);});
-                    document.getElementById("LibMergeUpload"+CurrentLibKeys[i]).addEventListener("change", function() {Library.LibMergeUpload(this);});
-                    document.getElementById("LibMergeUploadLabel"+CurrentLibKeys[i]).addEventListener("mouseover", function() {Library.LibMouseoverButtonUpload(this);});
-                    document.getElementById("LibMergeUploadLabel"+CurrentLibKeys[i]).addEventListener("mouseout", function() {Library.LibMouseoutButtonUpload(this);});
-                    document.getElementById("LibSearchNewChapter"+CurrentLibKeys[i]).addEventListener("click", function() {Library.LibSearchNewChapter(this);});
-                    document.getElementById("LibEditMetadata"+CurrentLibKeys[i]).addEventListener("click", function() {Library.LibEditMetadata(this);});
-                    document.getElementById("LibOpenURL"+CurrentLibKeys[i]).addEventListener("click", function() {Library.LibOpenURL(this);});
-                }
-            }
-            for (let i = 0; i < CurrentLibKeys.length; i++) {
-                document.getElementById("LibCover"+CurrentLibKeys[i]).src = storedValues["LibCover" + CurrentLibKeys[i]];
-                const count = Number(storedValues["LibNewChapterCount"+CurrentLibKeys[i]]);
-                let newChapterHTML = count > 0 ? count + LibTemplateNewChapter : "";
-                newChapterHTML = "<span class=\"newChapterWraper\">"+newChapterHTML+"</span>";
-                Library.AppendHtmlInDiv(newChapterHTML, document.getElementById("LibNewChapterCount"+CurrentLibKeys[i]), "newChapterWraper");
+                Library.LibPopulateCover(CurrentLibKeys[i], storedValues);
                 document.getElementById("LibStoryURL"+CurrentLibKeys[i]).value = storedValues["LibStoryURL"+CurrentLibKeys[i]];
                 const filename = document.getElementById("LibFilename"+CurrentLibKeys[i]);
                 filename.value = storedValues["LibFilename"+CurrentLibKeys[i]] ?? "";
                 Library.LibShowTitle(filename);
             }
+        }
+        Library.LibBindCards(LibRenderResult.firstElementChild);
+    }
+
+    static LibRenderCount(id, count) {
+        const badge = document.getElementById("LibNewChapterCount" + id);
+        badge.replaceChildren();
+        if (count > 0) {
+            const span = document.createElement("span");
+            span.className = "newChapterWraper";
+            span.textContent = count + document.getElementById("LibTemplateNewChapter").textContent;
+            badge.append(span);
+        }
+    }
+
+    static LibPopulateCover(id, values) {
+        const img = document.getElementById("LibCover" + id);
+        img.loading = "lazy";
+        Library.coverObserver?.observe(img);
+        if (values["LibCover" + id]) img.src = values["LibCover" + id];
+        Library.LibRenderCount(id, Number(values["LibNewChapterCount" + id]));
+    }
+
+    static LibBindCards(root) {
+        const actions = new Map([
+            ["LibDeleteEpub", Library.LibDeleteEpub], ["LibUpdateNewChapter", Library.LibUpdateNewChapter],
+            ["LibChooseChapters", el => Library.LibChooseChapters(el.dataset.libepubid)],
+            ["LibDownload", Library.LibDownload], ["LibCover", Library.LibDownload],
+            ["LibChangeOrderUp", Library.LibChangeOrderUp], ["LibChangeOrderDown", Library.LibChangeOrderDown],
+            ["LibSearchNewChapter", Library.LibSearchNewChapter], ["LibEditMetadata", Library.LibEditMetadata],
+            ["LibOpenURL", Library.LibOpenURL]
+        ]);
+        root.addEventListener("click", async event => {
+            const el = event.target.closest("button[data-libepubid], img.LibCoverCompact");
+            if (!el) return;
+            const action = actions.get(el.id.replace(/\d+$/, ""));
+            if (!action) return;
+            root.inert = true;
+            try {
+                await action(el);
+            } catch (error) {
+                ErrorLog.showErrorMessage(error);
+            } finally {
+                root.inert = false;
+            }
+        });
+        root.addEventListener("change", ({target}) => {
+            if (/^LibMergeUpload\d+$/.test(target.id)) Library.LibMergeUpload(target).catch(error => ErrorLog.showErrorMessage(error));
+            if (/^Lib(StoryURL|Filename)\d+$/.test(target.id)) Library.LibSaveTextURLChange(target);
+        });
+        for (const [event, handler] of [["focusin", Library.LibShowTextURLWarning], ["focusout", Library.LibHideTextURLWarning]]) {
+            root.addEventListener(event, ({target}) => {
+                if (/^LibStoryURL\d+$/.test(target.id)) handler(target);
+            });
         }
     }
 
@@ -782,7 +673,7 @@ class Library { // eslint-disable-line no-unused-vars
 
             EpubZipWrite.add("OEBPS/content.opf", new zip.TextReader(opfFile));
             let content = await EpubZipWrite.close();
-            Library.LibHandleUpdate(-1, content, await Library.LibGetFromStorage("LibStoryURL"+obj.dataset.libepubid), await Library.LibGetFromStorage("LibFilename"+obj.dataset.libepubid), obj.dataset.libepubid);
+            await Library.LibHandleUpdate(-1, content, await Library.LibGetFromStorage("LibStoryURL"+obj.dataset.libepubid), await Library.LibGetFromStorage("LibFilename"+obj.dataset.libepubid), obj.dataset.libepubid);
         } catch {
             ErrorLog.showErrorMessage(UIText.Error.errorEditMetadata);
             return;
@@ -822,8 +713,15 @@ class Library { // eslint-disable-line no-unused-vars
         Library.AppendHtmlInDiv(LibRenderString, LibRenderResult, "LibDivRenderWraper");
     }
 
-    static async LibHandleUpdate(objbtn, Blobdata, StoryURL, Filename, Id, NewChapterCount) {
-        Library.LibShowLoadingText();
+    static async LibHandleUpdate(objbtn, Blobdata, StoryURL, Filename, Id, NewChapterCount, chapterUrls) {
+        if (Id == -1) {
+            return Library.LibWithEpubLock("add", () =>
+                Library.LibSaveBook(objbtn, Blobdata, StoryURL, Filename, Id, NewChapterCount, chapterUrls));
+        }
+        return Library.LibSaveBook(objbtn, Blobdata, StoryURL, Filename, Id, NewChapterCount, chapterUrls);
+    }
+
+    static async LibSaveBook(objbtn, Blobdata, StoryURL, Filename, Id, NewChapterCount, chapterUrls) {
         if (objbtn != -1) {
             Blobdata = objbtn.files[0];
             Filename = Blobdata.name.replace(".epub", "");
@@ -833,6 +731,7 @@ class Library { // eslint-disable-line no-unused-vars
         }
         let manualUpload = false;
         let id = Id;
+        let newIds;
         if (-1 == id) {
             let CurrentLibStoryIds = await Library.LibGetStorageIDs();
             let HighestLibEpub = 0;
@@ -842,6 +741,7 @@ class Library { // eslint-disable-line no-unused-vars
                 }
             });
             id = HighestLibEpub;
+            newIds = [...CurrentLibStoryIds, id];
             if (StoryURL == "") {
                 StoryURL = await Library.LibGetSourceURL(Blobdata);
                 manualUpload = true;
@@ -849,28 +749,38 @@ class Library { // eslint-disable-line no-unused-vars
         }
         let StorageNewChapterCount = await Library.LibGetFromStorage("LibNewChapterCount" + id);
         let IntStorageNewChapterCount = parseInt(StorageNewChapterCount || "0");
-        let TotalNewChapterCount = 0;
-        if (IntStorageNewChapterCount != -1) {
-            TotalNewChapterCount = NewChapterCount + parseInt(StorageNewChapterCount || "0");
-        }
+        const TotalNewChapterCount = NewChapterCount + Math.max(0, IntStorageNewChapterCount);
 
-        await Library.LibStoreEpubBlob(id, Blobdata);
-        await Library.LibSetStorageOrThrow({
+        const started = performance.now();
+        // Derive the index from the actual EPUB, including skipped or split chapters.
+        if (!chapterUrls) {
+            try {
+                chapterUrls = await Library.LibExtractChapterUrls(Blobdata);
+            } catch (error) {
+                console.warn("EPUB chapter index unavailable", error);
+            }
+        }
+        await Library.LibStoreEpubBlob(id, Blobdata, {
+            ...(newIds ? {LibArray: newIds} : {}),
+            ["LibChapterIndex" + id]: chapterUrls ?? null,
             ["LibStoryURL" + id]: StoryURL,
             ["LibFilename" + id]: Filename,
             ["LibNewChapterCount" + id]: TotalNewChapterCount
-        }, "LibHandleUpdate metadata for id " + id);
-        await Library.LibCreateStorageIDs(parseInt(id));
-        await Library.LibSaveCoverImgInStorage(id);
-        if (manualUpload) {
-            let SourceChapterList = await Library.LibGetSourceChapterList(StoryURL);
-            if (SourceChapterList != null) {
-                Library.userPreferences.readingList.setEpub(StoryURL, SourceChapterList[SourceChapterList.length-1]);
-            }
+        });
+        Library.batchIds?.set(StoryURL, String(id));
+        await Library.LibSaveCoverImgInStorage(id, Blobdata);
+        console.debug("WebToEpub save including index and cover (ms)", performance.now() - started);
+        if (manualUpload && chapterUrls?.length) {
+            Library.userPreferences.readingList.setEpub(StoryURL, chapterUrls.at(-1));
         }
         // "Update all" renders the library once when it finishes instead of after every book
-        if (!Library.LibBatchUpdateInProgress) {
-            Library.LibRenderSavedEpubs();
+        if (!Library.LibBatchUpdateInProgress && !document.getElementById("hiddenBibSection").hidden) {
+            const badge = document.getElementById("LibNewChapterCount" + id);
+            if (badge && objbtn === -1 && Id != -1) {
+                Library.LibRenderCount(id, TotalNewChapterCount);
+            } else {
+                await Library.LibRenderSavedEpubs();
+            }
         }
     }
 
@@ -927,8 +837,6 @@ class Library { // eslint-disable-line no-unused-vars
         return retblob;
     }
 
-    static LibFileReadererror(event) {ErrorLog.showErrorMessage(event.currentTarget.error.message);}
-    static LibFileReaderabort(event) {ErrorLog.showErrorMessage(event.currentTarget.error.message);}
     
     static async LibDeleteEpub(objbtn) {
         await Library.LibRemoveStorageIDs(objbtn.dataset.libepubid);
@@ -954,7 +862,6 @@ class Library { // eslint-disable-line no-unused-vars
 
     static async LibChooseChapters(id) {
         Library.LibClearFields();
-        Library.LibShowLoadingText();
         try {
             let url = await Library.LibGetFromStorage("LibStoryURL" + id);
             document.getElementById("startingUrlInput").value = url;
@@ -972,7 +879,6 @@ class Library { // eslint-disable-line no-unused-vars
         } finally {
             window.workInProgress = false;
             Library.LibClearFields();
-            await Library.LibRenderSavedEpubs();
         }
     }
 
@@ -985,11 +891,15 @@ class Library { // eslint-disable-line no-unused-vars
         document.getElementById("startingUrlInput").value = await Library.LibGetFromStorage(LibGetURL);
         await main.onLoadAndAnalyseButtonClick.call(obj);
         try {
+            const parser = main.getCurrentParser();
+            if (!parser || ![...parser.state.webPages.values()].some(c => c.isIncludeable)) return;
             await main.fetchContentAndPackEpub.call(obj);
-        } catch {
-            //
+        } catch (error) {
+            ErrorLog.showErrorMessage(error);
+        } finally {
+            window.workInProgress = false;
+            Library.LibClearFields();
         }
-        Library.LibClearFields();
     }
 
     static LibSearchNewChapter(objbtn) {
@@ -1024,45 +934,57 @@ class Library { // eslint-disable-line no-unused-vars
         main.resetUI();
     }
     
-    static async Libupdateall() {
-        document.getElementById("libupdateall").disabled = true;
-        let LibArray = await Library.LibGetFromStorage("LibArray");
-        ErrorLog.SuppressErrorLog =  true;
+    static async Libupdateall(links = null, firstOnly = false) {
+        if (Library.LibBatchUpdateInProgress) return;
+        const root = document.getElementById("LibRenderResult");
+        root.inert = true;
+        const issues = [];
+        const previous = ErrorLog.SuppressErrorLog;
+        ErrorLog.SuppressErrorLog = true;
         Library.LibBatchUpdateInProgress = true;
         try {
-            for (let i = 0; i < LibArray.length; i++) {
+            const ids = await Library.LibGetStorageIDs();
+            const values = await Library.LibGetFromStorageArray(ids.map(id => "LibStoryURL" + id));
+            Library.batchIds = new Map(ids.map(id => [values["LibStoryURL" + id], String(id)]));
+            const action = {dataset: {libclick: "yes", libsuppressErrorLog: true}};
+            for (const url of links ?? ids.map(id => values["LibStoryURL" + id])) {
                 Library.LibClearFields();
-                let obj = {};
-                obj.dataset = {};
-                obj.dataset.libclick = "yes";
-                obj.dataset.libsuppressErrorLog = true;
-                document.getElementById("startingUrlInput").value = await Library.LibGetFromStorage("LibStoryURL" + LibArray[i]);
-                await main.onLoadAndAnalyseButtonClick.call(obj);
+                document.getElementById("startingUrlInput").value = url;
+                ErrorLog.clearHistory();
                 try {
-                    // Spaces this book's table-of-contents request from the next book's when
-                    // there is nothing to download. When chapters are queued, the first chapter
-                    // fetch applies the same delay, so sleeping here as well would be redundant.
-                    let parser = main.getCurrentParser();
-                    let hasChaptersToFetch = [...parser.state.webPages.values()].some(c => c.isIncludeable);
-                    if (!hasChaptersToFetch) {
-                        await parser.rateLimitDelay();
+                    await main.onLoadAndAnalyseButtonClick.call(action);
+                    const parser = main.getCurrentParser();
+                    if (!parser?.state.webPages.size) {
+                        if (parser) await parser.rateLimitDelay();
+                        throw new Error("Could not load chapter list");
                     }
-                } catch {
-                    //
-                }
-                try {
-                    await main.fetchContentAndPackEpub.call(obj);
-                } catch {
-                    //
+                    if (firstOnly) {
+                        let first = true;
+                        for (const page of parser.state.webPages.values()) {
+                            page.isIncludeable = first;
+                            first = false;
+                        }
+                    }
+                    if (![...parser.state.webPages.values()].some(c => c.isIncludeable)) {
+                        await parser.rateLimitDelay();
+                        continue;
+                    }
+                    await main.fetchContentAndPackEpub.call(action);
+                    if (ErrorLog.dumpHistory()) issues.push(url + " — " + ErrorLog.dumpHistory());
+                } catch (error) {
+                    issues.push(url + " — " + error.message);
+                    window.workInProgress = false;
                 }
             }
         } finally {
+            Library.batchIds = null;
             Library.LibBatchUpdateInProgress = false;
+            ErrorLog.SuppressErrorLog = previous;
+            Library.LibClearFields();
+            root.inert = false;
+            await Library.LibRenderSavedEpubs();
         }
-        Library.LibClearFields();
-        ErrorLog.SuppressErrorLog =  false;
-        document.getElementById("libupdateall").disabled = false;
-        await Library.LibRenderSavedEpubs();
+        if (issues.length) ErrorLog.showErrorMessage("Library update issues\n" + issues.join("\n"));
     }
     
     static getURLsFromList() {
@@ -1072,182 +994,125 @@ class Library { // eslint-disable-line no-unused-vars
         return lines;
     }
     
-    static async LibAddListToLibrary() {
-        let links = Library.getURLsFromList();
-        ErrorLog.SuppressErrorLog =  true;
-        for (let i = 0; i < links.length; i++) {
-            Library.LibClearFields();
-            let obj = {};
-            obj.dataset = {};
-            obj.dataset.libclick = "yes";
-            obj.dataset.libsuppressErrorLog = true;
-            document.getElementById("startingUrlInput").value = links[i];
-            await main.onLoadAndAnalyseButtonClick.call(obj);
-            try {
-                await main.fetchContentAndPackEpub.call(obj);
-            } catch {
-                //
-            }
-        }
-        Library.LibClearFields();
-        ErrorLog.SuppressErrorLog =  false;
+    static LibAddListToLibrary() {
+        return Library.Libupdateall(Library.getURLsFromList());
     }
-    
-    static async LibAddListToLibraryPaused() {
-        let links = Library.getURLsFromList();
-        ErrorLog.SuppressErrorLog =  true;
-        let rangeStart = ChapterUrlsUI.getRangeStartChapterSelect();
-        let rangeEnd = ChapterUrlsUI.getRangeEndChapterSelect();
-        for (let i = 0; i < links.length; i++) {
-            Library.LibClearFields();
-            let obj = {};
-            obj.dataset = {};
-            obj.dataset.libclick = "yes";
-            obj.dataset.libsuppressErrorLog = true;
-            document.getElementById("startingUrlInput").value = links[i];
-            await main.onLoadAndAnalyseButtonClick.call(obj);
-            try {
-                rangeStart.selectedIndex = 0;
-                rangeEnd.selectedIndex = 0;
-                ChapterUrlsUI.onRangeChanged();
-                await main.fetchContentAndPackEpub.call(obj);
-            } catch {
-                //
-            }
-        }
-        Library.LibClearFields();
-        ErrorLog.SuppressErrorLog =  false;
+
+    static LibAddListToLibraryPaused() {
+        return Library.Libupdateall(Library.getURLsFromList(), true);
     }
     
     static async Libexportall() {
         Library.LibShowLoadingText();
-        let CurrentLibKeys = await Library.LibGetStorageIDs();
-        let CurrentLibStoryURLKeys = CurrentLibKeys.map(a => "LibStoryURL" + a);
-        let CurrentLibStoryURLs = await Library.LibGetFromStorageArray(CurrentLibStoryURLKeys);
-        
-        let storyurls = [];
-        for (let i = 0; i < CurrentLibKeys.length; i++) {
-            storyurls[i] = CurrentLibStoryURLs[CurrentLibStoryURLKeys[i]];
-        }
+        try {
+            const ids = await Library.LibGetStorageIDs();
+            const stories = await Library.LibGetFromStorageArray(ids.map(id => "LibStoryURL" + id));
+            const storyUrls = new Set(Object.values(stories));
+            const readingList = new ReadingList();
+            readingList.readFromLocalStorage();
+            const fileReadingList = { ReadingList: JSON.parse(readingList.toJson()) };
+            fileReadingList.ReadingList.epubs = fileReadingList.ReadingList.epubs.filter(epub => storyUrls.has(epub.toc));
+            const zipWriter = new zip.ZipWriter(new zip.BlobWriter("application/zip"), { useWebWorkers: false });
 
-        let readingList = new ReadingList();
-        readingList.readFromLocalStorage();
-            
-        let fileReadingList = {};
-        fileReadingList.ReadingList = JSON.parse(readingList.toJson());
-        fileReadingList.ReadingList.epubs = fileReadingList.ReadingList.epubs.filter(a => storyurls.includes(a.toc));
-            
-        let zipFileWriter = new zip.BlobWriter("application/zip");
-        let zipWriter = new zip.ZipWriter(zipFileWriter,{useWebWorkers: false,compressionMethod: 8});
-        //in case for future changes to differntiate between different export versions
-        zipWriter.add("LibraryVersion.txt", new zip.TextReader("2"));
-        zipWriter.add("LibraryCountEntries.txt", new zip.TextReader(CurrentLibKeys.length));
-        ProgressBar.setMax(CurrentLibKeys.length);
-        for (let i = 0; i < CurrentLibKeys.length; i++) {
-            ProgressBar.setValue(i);
-            zipWriter.add("Library/"+i+"/LibCover", new zip.TextReader(await Library.LibGetFromStorage("LibCover"+CurrentLibKeys[i])));
-            let epubText = "";
-            try {
-                epubText = await Library.LibGetEpubData(CurrentLibKeys[i]);
-            } catch (e) {
-                // Epubs beyond ~500MB can't be reassembled into a single base64
-                // string (V8's max string length) - skip just this entry's epub
-                // data rather than aborting the whole export.
-                console.error("Libexportall: epub for id", CurrentLibKeys[i], "too large to export, skipping its epub data", e);
+            await zipWriter.add("LibraryVersion.txt", new zip.TextReader("2"));
+            await zipWriter.add("LibraryCountEntries.txt", new zip.TextReader(String(ids.length)));
+            ProgressBar.setMax(ids.length);
+            for (let i = 0; i < ids.length; i++) {
+                ProgressBar.setValue(i);
+                const id = ids[i];
+                const prefix = "Library/" + i + "/";
+                const metadata = await Library.LibGetFromStorageArray(
+                    ["LibCover", "LibFilename", "LibNewChapterCount"].map(key => key + id));
+                await zipWriter.add(prefix + "LibCover", new zip.TextReader(metadata["LibCover" + id] ?? ""));
+                await zipWriter.add(prefix + "LibEpub", new zip.BlobReader(await Library.LibGetEpubExportBlob(id)));
+                await zipWriter.add(prefix + "LibFilename", new zip.TextReader(metadata["LibFilename" + id]));
+                await zipWriter.add(prefix + "LibStoryURL", new zip.TextReader(stories["LibStoryURL" + id]));
+                await zipWriter.add(prefix + "LibNewChapterCount",
+                    new zip.TextReader(String(metadata["LibNewChapterCount" + id] ?? "0")));
             }
-            zipWriter.add("Library/"+i+"/LibEpub", new zip.TextReader(epubText));
-            zipWriter.add("Library/"+i+"/LibFilename", new zip.TextReader(await Library.LibGetFromStorage("LibFilename" + CurrentLibKeys[i])));
-            zipWriter.add("Library/"+i+"/LibStoryURL", new zip.TextReader(await Library.LibGetFromStorage("LibStoryURL" + CurrentLibKeys[i])));
-            zipWriter.add("Library/"+i+"/LibNewChapterCount", new zip.TextReader(await Library.LibGetFromStorage("LibNewChapterCount"+CurrentLibKeys[i]) ?? "0"));
+            await zipWriter.add("ReadingList.json", new zip.TextReader(JSON.stringify(fileReadingList)));
+            await Download.save(await zipWriter.close(), "Libraryexport.zip");
+            ProgressBar.setValue(ids.length);
+        } catch (error) {
+            ErrorLog.showErrorMessage(error);
+        } finally {
+            Library.LibRenderSavedEpubs();
         }
-        zipWriter.add("ReadingList.json", new zip.TextReader(JSON.stringify(fileReadingList)));
-        Download.save(await zipWriter.close(), "Libraryexport.zip").catch (err => ErrorLog.showErrorMessage(err));
-        ProgressBar.setValue(CurrentLibKeys.length);
-        Library.LibRenderSavedEpubs();
     }
 
     static async LibHandelImport(objbtn) {
-        Library.LibShowLoadingText();
-        let Blobdata = objbtn.files[0];
-        LibFileReader.name = objbtn.files[0].name;
-        let regex = new RegExp("zip$");
-        if (!regex.test(LibFileReader.name)) {
-            Library.LibFileReaderAddListenersImport();
-            LibFileReader.readAsText(Blobdata);
-        } else {
-            Library.LibFileReaderloadImport(Blobdata);
-        }
-    }
-
-    static LibFileReaderAddListenersImport() {
-        LibFileReader.removeEventListener("error", function(event) {Library.LibFileReadererror(event);});
-        LibFileReader.removeEventListener("abort", function(event) {Library.LibFileReaderabort(event);});
-        LibFileReader.addEventListener("load", Library.LibFileReaderloadImportLegacy);
-        LibFileReader.addEventListener("error", function(event) {Library.LibFileReadererror(event);});
-        LibFileReader.addEventListener("abort", function(event) {Library.LibFileReaderabort(event);});
-    }
-
-    static async LibFileReaderloadImport(Blobdata) {
-        let CurrentLibStoryIds = await Library.LibGetStorageIDs();
-        let HighestLibEpub = 0;
-        CurrentLibStoryIds.forEach(element => {
-            if (parseInt(element)>=HighestLibEpub) {
-                HighestLibEpub = parseInt(element)+1; 
-            }
-        });
-        let zipFileReader = new zip.BlobReader(Blobdata);
-        let zipReader = new zip.ZipReader(zipFileReader, {useWebWorkers: false});
-        let entries = await zipReader.getEntries();
-        //check export logic version
-        let LibraryVersion = await (await entries.filter((a) => a.filename == "LibraryVersion.txt")[0]).getData(new zip.TextWriter());
-        
-        if (LibraryVersion == null) {
-            ErrorLog.showErrorMessage("Wrong export version");
+        const file = objbtn.files[0];
+        if (!file) {
             return;
         }
-        let LibCountEntries = await (await entries.filter((a) => a.filename == "LibraryCountEntries.txt")[0])?.getData(new zip.TextWriter());
-        ProgressBar.setMax(LibCountEntries);
-        for (let i = 0; i < LibCountEntries; i++) {
-            ProgressBar.setValue(i);
-            let epubData = await (await entries.filter((a) => a.filename == "Library/"+i+"/LibEpub")[0]).getData(new zip.TextWriter());
-            await Library.LibSetEpubData(HighestLibEpub, epubData);
-            chrome.storage.local.set({
-                ["LibCover" + HighestLibEpub]: await (await entries.filter((a) => a.filename == "Library/"+i+"/LibCover")[0]).getData(new zip.TextWriter()),
-                ["LibFilename" + HighestLibEpub]: await (await entries.filter((a) => a.filename == "Library/"+i+"/LibFilename")[0]).getData(new zip.TextWriter()),
-                ["LibStoryURL" + HighestLibEpub]: await (await entries.filter((a) => a.filename == "Library/"+i+"/LibStoryURL")[0]).getData(new zip.TextWriter()),
-                ["LibNewChapterCount" + HighestLibEpub]: await (await entries.filter((a) => a.filename == "Library/"+i+"/LibNewChapterCount")[0])?.getData(new zip.TextWriter())??"0"
-            });
-            await Library.LibCreateStorageIDs(HighestLibEpub);
-            HighestLibEpub++;
+        Library.LibShowLoadingText();
+        try {
+            if (/\.zip$/i.test(file.name)) {
+                await Library.LibFileReaderloadImport(file);
+            } else {
+                await Library.LibFileReaderloadImportLegacy(JSON.parse(await file.text()));
+            }
+        } catch (error) {
+            ErrorLog.showErrorMessage(error);
+        } finally {
+            Library.LibRenderSavedEpubs();
         }
-        ProgressBar.setValue(LibCountEntries);
-        Library.userPreferences.loadReadingListFromJson(JSON.parse( await (await entries.filter((a) => a.filename == "ReadingList.json")[0]).getData(new zip.TextWriter())));
-        Library.LibRenderSavedEpubs();
     }
 
-    static async LibFileReaderloadImportLegacy() {
-        let json = JSON.parse(LibFileReader.result);
-        let CurrentLibStoryIds = await Library.LibGetStorageIDs();
-        let HighestLibEpub = 0;
-        CurrentLibStoryIds.forEach(element => {
-            if (parseInt(element)>=HighestLibEpub) {
-                HighestLibEpub = parseInt(element)+1; 
+    static LibNextImportId(ids) {
+        return ids.reduce((next, id) => Math.max(next, Number(id) + 1), 0);
+    }
+
+    static async LibFileReaderloadImport(blob) {
+        const zipReader = new zip.ZipReader(new zip.BlobReader(blob), { useWebWorkers: false });
+        try {
+            const entries = new Map((await zipReader.getEntries()).map(entry => [entry.filename, entry]));
+            const text = (path) => entries.get(path)?.getData(new zip.TextWriter());
+            const version = await text("LibraryVersion.txt");
+            if (version == null) {
+                throw new Error("Missing library export version");
             }
-        });
-        for (let i = 0; i < json.Library.length; i++) {
-            await Library.LibSetEpubData(HighestLibEpub, json.Library[i].LibEpub);
-            chrome.storage.local.set({
-                ["LibStoryURL" + HighestLibEpub]: json.Library[i].LibStoryURL,
-                ["LibCover" + HighestLibEpub]: json.Library[i].LibCover,
-                ["LibFilename" + HighestLibEpub]: json.Library[i].LibFilename
+
+            const count = Number(await text("LibraryCountEntries.txt"));
+            const readingList = JSON.parse(await text("ReadingList.json"));
+            let id = Library.LibNextImportId(await Library.LibGetStorageIDs());
+            ProgressBar.setMax(count);
+            for (let i = 0; i < count; i++) {
+                ProgressBar.setValue(i);
+                const prefix = "Library/" + i + "/";
+                const metadata = {
+                    ["LibCover" + id]: await text(prefix + "LibCover"),
+                    ["LibFilename" + id]: await text(prefix + "LibFilename"),
+                    ["LibStoryURL" + id]: await text(prefix + "LibStoryURL"),
+                    ["LibNewChapterCount" + id]: await text(prefix + "LibNewChapterCount") ?? "0"
+                };
+                const epubEntry = entries.get(prefix + "LibEpub");
+                if (!epubEntry) {
+                    throw new Error("Missing EPUB in library export entry " + i);
+                }
+                const dataUrl = await epubEntry.getData(new zip.BlobWriter());
+                await Library.LibSetEpubExportBlob(id, dataUrl, metadata);
+                await Library.LibCreateStorageIDs(id++);
+            }
+            ProgressBar.setValue(count);
+            Library.userPreferences.loadReadingListFromJson(readingList);
+        } finally {
+            await zipReader.close();
+        }
+    }
+
+    static async LibFileReaderloadImportLegacy(json) {
+        let id = Library.LibNextImportId(await Library.LibGetStorageIDs());
+        for (const book of json.Library) {
+            await Library.LibSetEpubData(id, book.LibEpub, {
+                ["LibStoryURL" + id]: book.LibStoryURL,
+                ["LibCover" + id]: book.LibCover,
+                ["LibFilename" + id]: book.LibFilename
             });
-            await Library.LibCreateStorageIDs(HighestLibEpub);
-            HighestLibEpub++;
+            await Library.LibCreateStorageIDs(id++);
         }
         Library.userPreferences.loadReadingListFromJson(json);
-        Library.LibRenderSavedEpubs();
     }
-
     static LibShowTitle(input) {
         document.getElementById("LibTitle" + input.dataset.libepubid).textContent = input.value.replaceAll("_", " ");
     }
@@ -1295,195 +1160,252 @@ class Library { // eslint-disable-line no-unused-vars
         });
     }
 
-    static async LibGetFromStorageArray(Keys) {
-        return new Promise((resolve) => {
-            chrome.storage.local.get(Keys, function(items) {
-                resolve(items);
+    static async LibGetFromStorageArray(keys) {
+        return new Promise((resolve, reject) => {
+            chrome.storage.local.get(keys, (items) => {
+                if (chrome.runtime.lastError) {
+                    reject(new Error(chrome.runtime.lastError.message));
+                } else {
+                    resolve(items);
+                }
             });
         });
     }
 
-    static async LibGetFromStorage(Key) {
-        return new Promise((resolve) => {
-            chrome.storage.local.get(Key, function(item) {
-                resolve(item[Key]);
-            });
-        });
+    static async LibGetFromStorage(key) {
+        return (await Library.LibGetFromStorageArray(key))[key];
     }
 
-    // chrome.storage.local can silently fail to write a single value once it gets
-    // into the tens of MB (very large novels can produce base64 epub strings of
-    // several hundred MB), so large epubs are split across multiple keys instead.
     static LibBatchUpdateInProgress = false;
-    static LIB_EPUB_CHUNK_SIZE = 10 * 1000 * 1000;
     static LIB_EPUB_CHUNK_MARKER_PREFIX = "LIBCHUNKED:";
     static LIB_EPUB_DATA_URL_PREFIX = "data:application/epub+zip;base64,";
-    // Must be a multiple of 3 so every non-final Blob slice base64-encodes without
-    // padding - that keeps chunks directly concatenable into one valid base64 string.
-    static LIB_EPUB_BLOB_CHUNK_BYTES = 9 * 1000 * 1000;
+    static LIB_EPUB_BLOB_CHUNK_BYTES = 3 * 1000 * 1000;
+    static LIB_EPUB_CHUNK_SIZE = 4 * 1000 * 1000;
+    static LibEpubLocks = new Map();
 
-    static LibIsChunkedEpubMarker(value) {
-        return typeof value === "string" && value.startsWith(Library.LIB_EPUB_CHUNK_MARKER_PREFIX);
+    static async LibWithEpubLock(id, action) {
+        const name = "WebToEpub library book " + id;
+        if (navigator.locks) {
+            return navigator.locks.request(name, action);
+        }
+
+        const pending = Library.LibEpubLocks.get(name) ?? Promise.resolve();
+        const result = pending.then(action);
+        const settled = result.catch(() => {});
+        Library.LibEpubLocks.set(name, settled);
+        try {
+            return await result;
+        } finally {
+            if (Library.LibEpubLocks.get(name) === settled) {
+                Library.LibEpubLocks.delete(name);
+            }
+        }
     }
 
-    static LibEpubChunkKey(id, index) {
-        return "LibChunk" + id + "_" + index;
+    static LibEpubChunkKeys(id, marker) {
+        if (typeof marker !== "string" || !marker.startsWith(Library.LIB_EPUB_CHUNK_MARKER_PREFIX)) {
+            return [];
+        }
+        const descriptor = marker.slice(Library.LIB_EPUB_CHUNK_MARKER_PREFIX.length);
+        const match = /^(?:([a-f0-9-]+):)?([1-9][0-9]*)$/.exec(descriptor);
+        if (!match || !Number.isSafeInteger(Number(match[2]))) {
+            throw new Error("Invalid library EPUB marker for book " + id);
+        }
+        const prefix = "LibChunk" + id + "_" + (match[1] ? match[1] + "_" : "");
+        return Array.from({ length: Number(match[2]) }, (_, index) => prefix + index);
     }
 
-    static async LibDeleteEpubChunks(id) {
-        let existing = await Library.LibGetFromStorage("LibEpub" + id);
-        if (!Library.LibIsChunkedEpubMarker(existing)) {
+    static LibSetStorageOrThrow(items, context) {
+        return new Promise((resolve, reject) => {
+            chrome.storage.local.set(items, () => {
+                if (chrome.runtime.lastError) {
+                    reject(new Error("Could not save " + context + ": " + chrome.runtime.lastError.message));
+                } else {
+                    resolve();
+                }
+            });
+        });
+    }
+
+    static LibRemoveStorageOrThrow(keys) {
+        return new Promise((resolve, reject) => {
+            chrome.storage.local.remove(keys, () => {
+                if (chrome.runtime.lastError) {
+                    reject(new Error(chrome.runtime.lastError.message));
+                } else {
+                    resolve();
+                }
+            });
+        });
+    }
+
+    static async LibRecoverEpubWrite(id, marker, journal) {
+        if (!journal) {
             return;
         }
-        let chunkCount = parseInt(existing.slice(Library.LIB_EPUB_CHUNK_MARKER_PREFIX.length), 10);
-        let keys = [];
-        for (let i = 0; i < chunkCount; i++) {
-            keys.push(Library.LibEpubChunkKey(id, i));
+        // The marker points to a complete book. If the new marker never became
+        // active, only the staged chunks can be discarded.
+        const obsolete = (marker ?? null) === journal.next ? journal.previous : journal.next;
+        const keys = Library.LibEpubChunkKeys(id, obsolete);
+        if (keys.length) {
+            await Library.LibRemoveStorageOrThrow(keys);
         }
-        return new Promise((resolve) => chrome.storage.local.remove(keys, resolve));
+        await Library.LibRemoveStorageOrThrow("LibPending" + id);
     }
 
-    static LibSetStorageOrThrow(obj, context) {
-        return new Promise((resolve, reject) => {
-            chrome.storage.local.set(obj, () => {
-                if (chrome.runtime.lastError) {
-                    reject(new Error("chrome.storage.local.set failed (" + context + "): " + chrome.runtime.lastError.message));
-                    return;
+    static async LibWriteEpub(id, chunkCount, readChunk, metadata) {
+        return Library.LibWithEpubLock(id, async () => {
+            const epubKey = "LibEpub" + id;
+            const journalKey = "LibPending" + id;
+            const stored = await Library.LibGetFromStorageArray([epubKey, journalKey]);
+            const previous = stored[epubKey];
+            await Library.LibRecoverEpubWrite(id, previous, stored[journalKey]);
+
+            const next = Library.LIB_EPUB_CHUNK_MARKER_PREFIX + crypto.randomUUID() + ":" + chunkCount;
+            const journal = {
+                next,
+                previous: Library.LibEpubChunkKeys(id, previous).length ? previous : null
+            };
+            await Library.LibSetStorageOrThrow({ [journalKey]: journal }, journalKey);
+            try {
+                const keys = Library.LibEpubChunkKeys(id, next);
+                // Encode at most two chunks together. Await each storage call before
+                // publishing the marker or rolling back a failed generation.
+                for (let i = 0; i < keys.length; i += 2) {
+                    const pair = keys.slice(i, i + 2);
+                    const chunks = await Promise.all(pair.map((key, offset) => readChunk(i + offset)));
+                    await Library.LibSetStorageOrThrow(Object.fromEntries(pair.map((key, j) => [key, chunks[j]])), keys[i]);
                 }
-                resolve();
-            });
+                await Library.LibSetStorageOrThrow({
+                    ["LibChapterIndex" + id]: null,
+                    ...metadata,
+                    [epubKey]: next
+                }, epubKey);
+            } catch (error) {
+                // Leave the journal in storage if cleanup also fails so the
+                // next operation can recover without touching the active data.
+                await Library.LibRecoverEpubWrite(id, previous, journal).catch(console.warn);
+                throw error;
+            }
+            await Library.LibRecoverEpubWrite(id, next, journal).catch(console.warn);
         });
     }
 
-    static LibGetStorageOrThrow(key, context) {
-        return new Promise((resolve, reject) => {
-            chrome.storage.local.get(key, (item) => {
-                if (chrome.runtime.lastError) {
-                    reject(new Error("chrome.storage.local.get failed (" + context + "): " + chrome.runtime.lastError.message));
-                    return;
-                }
-                resolve(item[key]);
-            });
-        });
-    }
-
-    // Always writes a (possibly tiny marker) value under "LibEpub"+id, so the
-    // existing ID-discovery logic (LibCreateStorageIDs / LibGetAllLibStorageKeys)
-    // keeps working unmodified. Used by the import paths, which already hold the
-    // whole base64 string in memory (e.g. from a parsed export file).
-    static async LibSetEpubData(id, dataUrlString) {
-        await Library.LibDeleteEpubChunks(id);
-        if (dataUrlString.length <= Library.LIB_EPUB_CHUNK_SIZE) {
-            return Library.LibSetStorageOrThrow({ ["LibEpub" + id]: dataUrlString }, "LibEpub" + id);
-        }
-        // Chunks store bare base64 (no "data:...;base64," prefix) - LibGetEpubData
-        // adds the prefix back once when reassembling. Splitting an already-encoded
-        // base64 string on arbitrary character boundaries is safe, unlike splitting
-        // raw bytes before encoding (see LibStoreEpubBlob).
-        let commaIndex = dataUrlString.indexOf(",");
-        let base64Only = commaIndex === -1 ? dataUrlString : dataUrlString.slice(commaIndex + 1);
-        let chunkCount = Math.ceil(base64Only.length / Library.LIB_EPUB_CHUNK_SIZE);
-        console.log("LibSetEpubData: writing", chunkCount, "chunks for id", id, "total length", base64Only.length);
-        for (let i = 0; i < chunkCount; i++) {
-            let chunk = base64Only.slice(i * Library.LIB_EPUB_CHUNK_SIZE, (i + 1) * Library.LIB_EPUB_CHUNK_SIZE);
-            await Library.LibSetStorageOrThrow({ [Library.LibEpubChunkKey(id, i)]: chunk }, Library.LibEpubChunkKey(id, i) + " (" + (i + 1) + "/" + chunkCount + ")");
-        }
-        await Library.LibSetStorageOrThrow({ ["LibEpub" + id]: Library.LIB_EPUB_CHUNK_MARKER_PREFIX + chunkCount }, "LibEpub" + id + " marker");
-        console.log("LibSetEpubData: done writing", chunkCount, "chunks for id", id);
+    static LibSetEpubData(id, dataUrlString, metadata) {
+        const start = dataUrlString.indexOf(",") + 1;
+        const chunkSize = Library.LIB_EPUB_CHUNK_SIZE;
+        const chunkCount = Math.max(1, Math.ceil((dataUrlString.length - start) / chunkSize));
+        return Library.LibWriteEpub(id, chunkCount, (i) =>
+            dataUrlString.slice(start + i * chunkSize, start + (i + 1) * chunkSize), metadata);
     }
 
     static LibBlobSliceToBase64(blob) {
         return new Promise((resolve, reject) => {
-            let reader = new FileReader();
+            const reader = new FileReader();
             reader.onload = () => resolve(reader.result);
             reader.onerror = () => reject(reader.error);
+            reader.onabort = () => reject(new Error("Could not encode library EPUB"));
             reader.readAsDataURL(blob);
         });
     }
 
-    // Encodes and stores a Blob directly, slicing it into small pieces first so we
-    // never hold the whole Blob and its full base64 string in memory at the same
-    // time - that combined footprint is what silently broke FileReader.readAsDataURL()
-    // on a single large (hundreds-of-MB) epub Blob.
-    static async LibStoreEpubBlob(id, blob) {
-        await Library.LibDeleteEpubChunks(id);
-        let chunkBytes = Library.LIB_EPUB_BLOB_CHUNK_BYTES;
-        if (blob.size <= chunkBytes) {
-            let dataUrl = await Library.LibBlobSliceToBase64(blob);
-            // Catch Firefox upload wrong Content-Type
-            if (dataUrl.startsWith("data:application/octet-stream;base64,")) {
-                dataUrl = dataUrl.replace("data:application/octet-stream;base64,", Library.LIB_EPUB_DATA_URL_PREFIX);
-            }
-            await Library.LibSetStorageOrThrow({ ["LibEpub" + id]: dataUrl }, "LibEpub" + id);
-            return;
-        }
-        let chunkCount = Math.ceil(blob.size / chunkBytes);
-        console.log("LibStoreEpubBlob: writing", chunkCount, "chunks for id", id, "blob size", blob.size);
-        for (let i = 0; i < chunkCount; i++) {
-            let slice = blob.slice(i * chunkBytes, Math.min((i + 1) * chunkBytes, blob.size), blob.type);
-            let sliceDataUrl = await Library.LibBlobSliceToBase64(slice);
-            let commaIndex = sliceDataUrl.indexOf(",");
-            let base64Part = sliceDataUrl.slice(commaIndex + 1);
-            await Library.LibSetStorageOrThrow({ [Library.LibEpubChunkKey(id, i)]: base64Part }, Library.LibEpubChunkKey(id, i) + " (" + (i + 1) + "/" + chunkCount + ")");
-        }
-        await Library.LibSetStorageOrThrow({ ["LibEpub" + id]: Library.LIB_EPUB_CHUNK_MARKER_PREFIX + chunkCount }, "LibEpub" + id + " marker");
-        console.log("LibStoreEpubBlob: done writing", chunkCount, "chunks for id", id);
+    static LibStoreEpubBlob(id, blob, metadata) {
+        // Non-final slices align to three bytes so they have no base64 padding.
+        const chunkBytes = Library.LIB_EPUB_BLOB_CHUNK_BYTES;
+        const chunkCount = Math.max(1, Math.ceil(blob.size / chunkBytes));
+        return Library.LibWriteEpub(id, chunkCount, async (i) => {
+            const dataUrl = await Library.LibBlobSliceToBase64(blob.slice(i * chunkBytes, (i + 1) * chunkBytes));
+            return dataUrl.slice(dataUrl.indexOf(",") + 1);
+        }, metadata);
     }
 
-    // NOTE: for a chunked (very large) epub this reassembles one giant JS string,
-    // which throws "RangeError: Invalid string length" once the epub gets into the
-    // hundreds of MB (V8's max string length). Only use this for the small/unchunked
-    // case or for text-based consumers (e.g. library export) that have no choice -
-    // everything that just needs the epub bytes should use LibGetEpubBlob instead.
-    static async LibGetEpubData(id) {
-        let value = await Library.LibGetFromStorage("LibEpub" + id);
-        if (!Library.LibIsChunkedEpubMarker(value)) {
-            return value;
-        }
-        let chunkCount = parseInt(value.slice(Library.LIB_EPUB_CHUNK_MARKER_PREFIX.length), 10);
-        console.log("LibGetEpubData: reading", chunkCount, "chunks for id", id);
-        let parts = [Library.LIB_EPUB_DATA_URL_PREFIX];
-        for (let i = 0; i < chunkCount; i++) {
-            let chunk = await Library.LibGetStorageOrThrow(Library.LibEpubChunkKey(id, i), Library.LibEpubChunkKey(id, i) + " (" + (i + 1) + "/" + chunkCount + ")");
-            if (chunk == null) {
-                console.error("LibGetEpubData: chunk missing", Library.LibEpubChunkKey(id, i));
+    static async LibReadEpub(id, read) {
+        return Library.LibWithEpubLock(id, async () => {
+            const epubKey = "LibEpub" + id;
+            const journalKey = "LibPending" + id;
+            const stored = await Library.LibGetFromStorageArray([epubKey, journalKey]);
+            const marker = stored[epubKey];
+            await Library.LibRecoverEpubWrite(id, marker, stored[journalKey]).catch(console.warn);
+            if (typeof marker !== "string") {
+                throw new Error("No saved library EPUB for book " + id);
             }
-            parts.push(chunk ?? "");
-        }
-        let result = parts.join("");
-        console.log("LibGetEpubData: reassembled length", result.length);
-        return result;
+            const keys = Library.LibEpubChunkKeys(id, marker);
+            return read(marker, keys);
+        });
     }
 
-    // Reassembles the epub as a Blob instead of one base64 string - the Blob
-    // constructor concatenates its parts natively without ever materializing a
-    // single huge JS string or array, so this works regardless of epub size.
-    static async LibGetEpubBlob(id) {
-        let value = await Library.LibGetFromStorage("LibEpub" + id);
-        if (!Library.LibIsChunkedEpubMarker(value)) {
-            return Library.LibConvertDataUrlToBlob(value);
+    static async LibReadEpubChunk(key) {
+        const chunk = await Library.LibGetFromStorage(key);
+        if (typeof chunk !== "string") {
+            throw new Error("Missing library EPUB chunk " + key);
         }
-        let chunkCount = parseInt(value.slice(Library.LIB_EPUB_CHUNK_MARKER_PREFIX.length), 10);
-        console.log("LibGetEpubBlob: reading", chunkCount, "chunks for id", id);
-        let parts = [];
-        for (let i = 0; i < chunkCount; i++) {
-            let chunk = await Library.LibGetStorageOrThrow(Library.LibEpubChunkKey(id, i), Library.LibEpubChunkKey(id, i) + " (" + (i + 1) + "/" + chunkCount + ")");
-            if (chunk == null) {
-                console.error("LibGetEpubBlob: chunk missing", Library.LibEpubChunkKey(id, i));
-                continue;
+        return chunk;
+    }
+
+    static LibGetEpubExportBlob(id) {
+        return Library.LibReadEpub(id, async (marker, keys) => {
+            if (!keys.length) {
+                return new Blob([marker]);
             }
-            parts.push(Library.LibBase64ToBytes(chunk));
+            const parts = [Library.LIB_EPUB_DATA_URL_PREFIX];
+            for (const key of keys) {
+                parts.push(new Blob([await Library.LibReadEpubChunk(key)]));
+            }
+            return new Blob(parts);
+        });
+    }
+
+    static async LibSetEpubExportBlob(id, blob, metadata) {
+        const header = await blob.slice(0, 256).text();
+        const comma = header.indexOf(",");
+        if (!header || (header.startsWith("data:") && comma < 0)) {
+            throw new Error("Missing EPUB data in library export for book " + id);
         }
-        let blob = new Blob(parts, { type: "application/epub+zip" });
-        console.log("LibGetEpubBlob: reassembled blob size", blob.size);
-        return blob;
+        const start = comma + 1;
+        const chunkSize = Library.LIB_EPUB_CHUNK_SIZE;
+        const count = Math.max(1, Math.ceil((blob.size - start) / chunkSize));
+        return Library.LibWriteEpub(id, count, (i) =>
+            blob.slice(start + i * chunkSize, start + (i + 1) * chunkSize).text(), metadata);
+    }
+    static LibGetEpubBlob(id, consume = blob => blob) {
+        return Library.LibReadEpub(id, async (marker, keys) => {
+            const parts = [];
+            for (const key of keys) {
+                parts.push(new Blob([Library.LibDecodeEpubChunk(await Library.LibReadEpubChunk(key))]));
+            }
+            if (!keys.length) {
+                // Older libraries store one inline data URL. Decode it in aligned slices.
+                const start = marker.indexOf(",") + 1;
+                const chunkSize = Library.LIB_EPUB_CHUNK_SIZE;
+                for (let i = start; i < marker.length; i += chunkSize) {
+                    parts.push(new Blob([Library.LibDecodeEpubChunk(marker.slice(i, i + chunkSize))]));
+                }
+            }
+            return consume(new Blob(parts, { type: "application/epub+zip" }));
+        });
+    }
+
+    static LibDecodeEpubChunk(chunk) {
+        return Uint8Array.fromBase64 ? Uint8Array.fromBase64(chunk) : Library.LibBase64ToBytes(chunk);
     }
 
     static async LibDeleteEpubData(id) {
-        await Library.LibDeleteEpubChunks(id);
-        return new Promise((resolve) => chrome.storage.local.remove("LibEpub" + id, resolve));
+        return Library.LibWithEpubLock(id, async () => {
+            const epubKey = "LibEpub" + id;
+            const journalKey = "LibPending" + id;
+            const stored = await Library.LibGetFromStorageArray([epubKey, journalKey]);
+            const marker = stored[epubKey];
+            await Library.LibRecoverEpubWrite(id, marker, stored[journalKey]);
+            const chunkKeys = Library.LibEpubChunkKeys(id, marker);
+            if (chunkKeys.length) {
+                await Library.LibSetStorageOrThrow({ [journalKey]: { next: null, previous: marker } }, journalKey);
+            }
+            await Library.LibRemoveStorageOrThrow([epubKey, "LibChapterIndex" + id]);
+            if (chunkKeys.length) {
+                await Library.LibRecoverEpubWrite(id, null, { next: null, previous: marker });
+            }
+        });
     }
-
     static AppendHtmlInDiv(HTMLstring, DivObjectInject, DivClassWraper ) {
         let parsed = util.sanitize(HTMLstring);
         let tags = parsed.getElementsByClassName(DivClassWraper);
@@ -1494,6 +1416,7 @@ class Library { // eslint-disable-line no-unused-vars
     }
 
     static async LibFindStoryId(url) {
+        if (Library.batchIds) return Library.batchIds.get(url) ?? -1;
         let CurrentLibStoryIds = await Library.LibGetStorageIDs();
         let CurrentLibStoryURLKeys = CurrentLibStoryIds.map(a => "LibStoryURL" + a);
         let CurrentLibStoryURLs = await Library.LibGetFromStorageArray(CurrentLibStoryURLKeys);
@@ -1513,17 +1436,31 @@ class Library { // eslint-disable-line no-unused-vars
     }
 
     static async LibReadChapterUrls(LibidURL) {
-        let EpubBlob = await Library.LibGetEpubBlob(LibidURL);
-        let EpubReader = new zip.BlobReader(EpubBlob);
-        let EpubZip = new zip.ZipReader(EpubReader, {useWebWorkers: false});
-        let EpubContent = await EpubZip.getEntries();
-        EpubContent = EpubContent.filter(a => a.directory == false);
-        let contentopftext = await EpubContent.filter( a => a.filename == "OEBPS/content.opf")[0].getData(new zip.TextWriter());
-        let contentopf = new DOMParser().parseFromString(contentopftext, "text/html");
-        let regex = new RegExp(/^xhtml[0-9]+/g);
-        let chapters = [...contentopf.querySelectorAll("item")].filter(a => (a.id.match(regex) != null));
-        let chaptersource = chapters.map(a => contentopf.getElementById("id." + a.id)?.textContent).filter(Boolean);
-        await EpubZip.close();
-        return chaptersource;
+        const key = "LibChapterIndex" + LibidURL;
+        const cached = await Library.LibGetFromStorage(key);
+        if (Array.isArray(cached)) return cached;
+        // Keep the lazy index rebuild under the same lock as the payload read.
+        return Library.LibGetEpubBlob(LibidURL, async blob => {
+            const urls = await Library.LibExtractChapterUrls(blob);
+            await Library.LibSetStorageOrThrow({[key]: urls}, key).catch(error => console.warn(error));
+            return urls;
+        });
+    }
+
+    static async LibExtractChapterUrls(blob) {
+        const reader = new zip.ZipReader(new zip.BlobReader(blob), {useWebWorkers: false});
+        try {
+            const entry = (await reader.getEntries()).find(e => e.filename === "OEBPS/content.opf");
+            const xml = await entry.getData(new zip.TextWriter());
+            return Library.LibUrlsFromOpf(new DOMParser().parseFromString(xml, "application/xml"));
+        } finally {
+            await reader.close();
+        }
+    }
+
+    static LibUrlsFromOpf(opf) {
+        return [...opf.querySelectorAll("spine itemref")].map(ref => ref.getAttribute("idref"))
+            .filter(id => /^xhtml\d+$/.test(id))
+            .map(id => opf.getElementById("id." + id)?.textContent).filter(Boolean);
     }
 }

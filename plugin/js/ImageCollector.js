@@ -28,7 +28,10 @@ class ImageCollector {
     reset() {
         this.imageInfoList = [];
         this.urlIndex = new Map();
+        this.urlsByImageIndex = new Map();
         this.bitmapIndex = new Map();
+        this.directImageRequests = new Map();
+        this.compressedImages = { entries: new Map(), bytes: 0 };
         this.imagesToFetch = [];
         this.imagesToPack = [];
         this.coverImageInfo = null;
@@ -37,7 +40,10 @@ class ImageCollector {
     copyState(otherImageCollector) {
         this.imageInfoList = otherImageCollector.imageInfoList;
         this.urlIndex = otherImageCollector.urlIndex;
+        this.urlsByImageIndex = otherImageCollector.urlsByImageIndex;
         this.bitmapIndex = otherImageCollector.bitmapIndex;
+        this.directImageRequests = otherImageCollector.directImageRequests;
+        this.compressedImages = otherImageCollector.compressedImages;
         this.imagesToFetch = otherImageCollector.imagesToFetch;
         this.imagesToPack = otherImageCollector.imagesToPack;
         this.coverImageInfo = otherImageCollector.coverImageInfo;
@@ -65,10 +71,10 @@ class ImageCollector {
                 this.imagesToFetch.push(imageInfo);
             }
         }           
-        this.urlIndex.set(wrappingUrl, index);
-        this.urlIndex.set(sourceUrl, index);
+        this.indexImageUrl(wrappingUrl, index);
+        this.indexImageUrl(sourceUrl, index);
         if (dataOrigFileUrl != null) {
-            this.urlIndex.set(dataOrigFileUrl, index);
+            this.indexImageUrl(dataOrigFileUrl, index);
         }
         return imageInfo;
     }
@@ -92,6 +98,18 @@ class ImageCollector {
         return (index === undefined) ? null : this.imageInfoList[index];
     }
 
+    indexImageUrl(url, index) {
+        let previous = this.urlIndex.get(url);
+        if (previous !== index) {
+            this.urlsByImageIndex.get(previous)?.delete(url);
+            this.urlIndex.set(url, index);
+        }
+        if (!this.urlsByImageIndex.has(index)) {
+            this.urlsByImageIndex.set(index, new Set());
+        }
+        this.urlsByImageIndex.get(index).add(url);
+    }
+
     onUserPreferencesUpdate(userPreferences) {
         this.userPreferences = userPreferences;
     }
@@ -113,22 +131,65 @@ class ImageCollector {
     /**
     * @private
     */
-    addToPackList(imageInfo) {
-        let hash = ImageCollector.calculateHash(imageInfo.arraybuffer);
-        let index = this.bitmapIndex.get(hash);
-        if (index === undefined) {
-            // first time we've seen the bitmap, so all OK
-            this.bitmapIndex.set(hash, imageInfo.index);
-            this.imagesToPack.push(imageInfo);
-        } else {
-            // duplicate bitmap, use previous version
-            let wrongIndex = imageInfo.index;
-            for (let [key, value] of this.urlIndex) {
-                if (value === wrongIndex) {
-                    this.urlIndex.set(key, index);
+    addToPackList(imageInfo, hash = ImageCollector.calculateHash(imageInfo.arraybuffer)) {
+        let matches = this.bitmapIndex.get(hash) ?? [];
+        let existing = this.findPackedImage(imageInfo, matches);
+        if (existing != null) {
+            return this.reuseImage(imageInfo, existing);
+        }
+        matches.push(imageInfo);
+        this.bitmapIndex.set(hash, matches);
+        this.imagesToPack.push(imageInfo);
+        return imageInfo;
+    }
+
+    findPackedImage(imageInfo, matches = []) {
+        return matches.find(other => other.mediaType === imageInfo.mediaType &&
+            ImageCollector.equalImageBytes(other.arraybuffer, imageInfo.arraybuffer));
+    }
+
+    reuseImage(imageInfo, existing) {
+        if (imageInfo !== existing) {
+            // Pawchive's custom fetch can set these two aliases directly.
+            for (let url of [this.initialUrlToTry(imageInfo), imageInfo.sourceUrl]) {
+                if (this.urlIndex.get(url) === imageInfo.index) {
+                    this.indexImageUrl(url, imageInfo.index);
                 }
             }
+            let aliases = this.urlsByImageIndex.get(imageInfo.index) ?? [];
+            for (let url of aliases) {
+                if (this.urlIndex.get(url) === imageInfo.index) {
+                    this.indexImageUrl(url, existing.index);
+                }
+            }
+            this.urlsByImageIndex.delete(imageInfo.index);
+            imageInfo.arraybuffer = existing.arraybuffer;
+            imageInfo.width = existing.width;
+            imageInfo.height = existing.height;
+            imageInfo.mediaType = existing.mediaType;
+            if (this.coverImageInfo === imageInfo) {
+                existing.isCover = true;
+                this.coverImageInfo = existing;
+            }
         }
+        return existing;
+    }
+
+    static equalImageBytes(left, right) {
+        if (left === right) {
+            return true;
+        }
+        if (left.byteLength !== right.byteLength) {
+            return false;
+        }
+        let leftBytes = new Uint8Array(left);
+        let rightBytes = new Uint8Array(right);
+        for (let i = 0; i < leftBytes.length; ++i) {
+            if (leftBytes[i] !== rightBytes[i]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -234,7 +295,7 @@ class ImageCollector {
         if (srcset != null) {
             let src = this.findHighestResInSrcset(srcset);
             if (src != null) {
-                img.src = this.findHighestResInSrcset(srcset);
+                img.src = src;
             }
         }
         return img.src;
@@ -423,19 +484,28 @@ class ImageCollector {
         try
         {
             let initialUrl = this.initialUrlToTry(imageInfo);
-            this.urlIndex.set(initialUrl, imageInfo.index);
+            this.indexImageUrl(initialUrl, imageInfo.index);
+            let compressionKey = this.imageCompressionKey(imageInfo);
+            let requestKey = JSON.stringify([initialUrl, compressionKey]);
+            let cached = this.directImageRequests.get(requestKey);
+            if (cached != null) {
+                imageInfo.sourceUrl = cached.sourceUrl;
+                this.reuseImage(imageInfo, cached.packed);
+                progressIndicator();
+                return;
+            }
             let fetchOptions = {errorHandler: new FetchImageErrorHandler(parentPageUrl) };
             let xhr = await HttpClient.wrapFetch(initialUrl, fetchOptions);
+            let directImage = !xhr.isHtml();
             xhr = await this.findImageFileUrl(xhr, imageInfo, imageInfo.dataOrigFileUrl, fetchOptions);
             imageInfo.mediaType = xhr.contentType;
             imageInfo.arraybuffer = xhr.arrayBuffer;
             this.fixupInvalidMediaType(imageInfo);
-            {
-                let img = await this.getImageDimensions(imageInfo);
-                await this.runCompression(imageInfo, img);
+            let packed = await this.processImage(imageInfo, compressionKey);
+            if (directImage) {
+                this.directImageRequests.set(requestKey, {packed, sourceUrl: imageInfo.sourceUrl});
             }
             progressIndicator();
-            this.addToPackList(imageInfo);
         }
         catch (error)
         {
@@ -443,6 +513,61 @@ class ImageCollector {
             this.imagesToPack.push(imageInfo);
             ErrorLog.log(error);
         }
+    }
+
+    imageCompressionKey(imageInfo) {
+        let preferences = this.userPreferences;
+        if (!preferences.compressImages.value) {
+            return "";
+        }
+        return JSON.stringify([
+            preferences.compressImagesAnimated.value,
+            preferences.compressImagesType.value,
+            preferences.compressImagesMaxResolution.value,
+            imageInfo.isCover && preferences.compressImagesJpgCover.value
+        ]);
+    }
+
+    async processImage(imageInfo, compressionKey) {
+        let original = imageInfo.arraybuffer;
+        let hash = ImageCollector.calculateHash(original);
+        let cacheKey = JSON.stringify([hash, imageInfo.mediaType, compressionKey]);
+        let cached = this.compressedImages.entries.get(cacheKey);
+        if (cached != null && ImageCollector.equalImageBytes(cached.original, original)) {
+            return this.reuseImage(imageInfo, cached.packed);
+        }
+        if (compressionKey === "") {
+            let packed = this.findPackedImage(imageInfo, this.bitmapIndex.get(hash));
+            if (packed != null) {
+                return this.reuseImage(imageInfo, packed);
+            }
+        }
+
+        let img = await this.getImageDimensions(imageInfo);
+        await this.runCompression(imageInfo, img);
+        let packed = this.addToPackList(imageInfo, imageInfo.arraybuffer === original ? hash : undefined);
+        if (compressionKey !== "") {
+            this.cacheCompressedImage(cacheKey, original, packed);
+        }
+        return packed;
+    }
+
+    cacheCompressedImage(key, original, packed) {
+        const maxBytes = 32 * 1024 * 1024;
+        const maxEntries = 128;
+        if (original.byteLength > maxBytes) {
+            return;
+        }
+        let cache = this.compressedImages;
+        cache.bytes -= cache.entries.get(key)?.original.byteLength ?? 0;
+        cache.entries.delete(key);
+        while (cache.bytes + original.byteLength > maxBytes || cache.entries.size >= maxEntries) {
+            let oldest = cache.entries.keys().next().value;
+            cache.bytes -= cache.entries.get(oldest).original.byteLength;
+            cache.entries.delete(oldest);
+        }
+        cache.entries.set(key, {original, packed});
+        cache.bytes += original.byteLength;
     }
 
     fixupInvalidMediaType(imageInfo) {
@@ -484,12 +609,12 @@ class ImageCollector {
                 temp = imageInfo.sourceUrl;
             }
             temp = ImageCollector.removeSizeParamsFromWordPressQuery(temp);
-            this.urlIndex.set(temp, imageInfo.index);
+            this.indexImageUrl(temp, imageInfo.index);
             return HttpClient.wrapFetch(temp, fetchOptions);
         } else {
             // page wasn't HTML, so assume is actual image
             imageInfo.sourceUrl = xhr.response.url;
-            this.urlIndex.set(xhr.response.url, imageInfo.index);
+            this.indexImageUrl(xhr.response.url, imageInfo.index);
             return xhr;
         }
     }
@@ -542,8 +667,9 @@ class ImageCollector {
             return originalUrl;
         }
         let searchParams = url.searchParams;
-        if (!util.isNullOrEmpty(searchParams.toString()) &&
-            ImageCollector.isWordPressHostedFile(url.hostname) ) {
+        if (ImageCollector.isWordPressHostedFile(url.hostname) &&
+            ["w", "h", "resize"].some(name => searchParams.has(name)) &&
+            !Array.from(searchParams.keys()).some(name => /sig|token|auth|policy|credential|expires|key|hdnts|hdnea/i.test(name))) {
             ImageCollector.removeSizeParamsFromSearch(searchParams);
             return url.toString();
         } else {

@@ -3,6 +3,67 @@
 // Merge a partial WebToEpub export by source URL. Keep existing archive paths
 // and spine IDs stable, including those of chapters being refreshed.
 class LibraryChapterMerge { // eslint-disable-line no-unused-vars
+    static async writeMimetype(writer) {
+        return writer.add("mimetype", new zip.TextReader("application/epub+zip"), {
+            level: 0, extendedTimestamp: false, dataDescriptor: false
+        });
+    }
+
+    static async copyEntry(writer, name, entry) {
+        const store = util.isPrecompressedImageFileName(name);
+        // Only stage one small raw entry at a time. Validate the ZIP metadata
+        // needed by zip.js before handing the bytes to the destination writer.
+        if (!entry.encrypted && entry.compressionMethod === 8 && !store &&
+            entry.compressedSize > 0 && entry.compressedSize <= 256 * 1024 &&
+            Number.isSafeInteger(entry.uncompressedSize) && entry.uncompressedSize >= 0 &&
+            Number.isInteger(entry.signature) && entry.signature >= 0 && entry.signature <= 0xffffffff) {
+            let compressed;
+            try {
+                compressed = await entry.getData(new zip.Uint8ArrayWriter(), {passThrough: true});
+            } catch {
+                // Retry through the normal reader when raw extraction fails.
+            }
+            if (compressed?.length === entry.compressedSize) {
+                return writer.add(name, new zip.Uint8ArrayReader(compressed), {
+                    passThrough: true,
+                    compressionMethod: entry.compressionMethod,
+                    uncompressedSize: entry.uncompressedSize,
+                    signature: entry.signature
+                });
+            }
+        }
+        const data = await entry.getData(new zip.BlobWriter());
+        return writer.add(name, new zip.BlobReader(data), store ? {level: 0} : {});
+    }
+
+    static imageKey(item, source, entry) {
+        const extension = item.getAttribute("href").split(".").pop().toLowerCase();
+        return JSON.stringify([extension, item.getAttribute("media-type"), source?.textContent,
+            entry.uncompressedSize, entry.signature]);
+    }
+
+    static async sameImage(first, second) {
+        // CRC and size shortlist candidates. Require matching bytes before reuse.
+        if (!Number.isSafeInteger(first.uncompressedSize) || first.uncompressedSize > 256 * 1024 ||
+            first.encrypted || second.encrypted) return false;
+        try {
+            const [left, right] = await Promise.all([first, second].map(
+                entry => entry.getData(new zip.Uint8ArrayWriter(), {checkSignature: true})));
+            return left.length === right.length && left.every((value, index) => value === right[index]);
+        } catch {
+            return false;
+        }
+    }
+
+    static navigationByPath(doc, tag, attribute) {
+        const paths = new Map();
+        for (const node of doc?.getElementsByTagName(tag) ?? []) {
+            const path = node.getAttribute(attribute)?.split("#")[0];
+            if (path !== undefined) paths.set(path, node);
+        }
+        return paths;
+    }
+
     static async read(reader) {
         const files = new Map((await reader.getEntries()).filter(e => !e.directory).map(e => [e.filename, e]));
         const readXml = async name => {
@@ -16,37 +77,52 @@ class LibraryChapterMerge { // eslint-disable-line no-unused-vars
         const opf = await readXml("content.opf");
         const ncx = await readXml("toc.ncx");
         const nav = files.has("OEBPS/toc.xhtml") ? await readXml("toc.xhtml") : null;
+        const manifest = opf.querySelector("manifest");
+        const metadata = opf.querySelector("metadata");
+        const spine = opf.querySelector("spine");
+        const items = new Map([...manifest.children].map(item => [item.id, item]));
+        const sources = new Map([...metadata.children].filter(node => node.id).map(node => [node.id, node]));
+        const points = this.navigationByPath(ncx, "content", "src");
+        const links = this.navigationByPath(nav, "a", "href");
         const chapters = new Map();
+        const chapterOrder = [];
         let lastUrl;
-        for (const ref of opf.querySelectorAll("spine itemref")) {
+        for (const ref of spine.querySelectorAll("itemref")) {
             const id = ref.getAttribute("idref");
             if (!/^xhtml\d+$/.test(id)) continue;
-            const url = opf.getElementById("id." + id)?.textContent;
-            const item = opf.getElementById(id);
-            if (!url || !item) continue;
+            const url = sources.get("id." + id)?.textContent;
+            const item = items.get(id);
+            if (!item) continue;
+            const section = {item, ref, href: item.getAttribute("href")};
+            if (section.href === "Text/0000_Information.xhtml") continue;
+            chapterOrder.push([url, [section]]);
+            if (!url) continue;
             // Older append-only updates can leave several copies of one chapter.
             // Keep each location and track the actual end of the spine separately.
             const sections = chapters.get(url) ?? [];
-            sections.push({item, ref, href: item.getAttribute("href")});
+            sections.push(section);
             chapters.set(url, sections);
             lastUrl = url;
         }
-        return {files, opf, ncx, nav, chapters, lastUrl};
+        return {files, opf, ncx, nav, manifest, metadata, spine, items, sources, points, links, chapters, chapterOrder, lastUrl};
     }
 
-    static async merge(original, partial, selection) {
+    static async merge(original, partial, selection = null) {
+        const started = performance.now();
         const readers = [original, partial].map(blob => new zip.ZipReader(new zip.BlobReader(blob), {useWebWorkers: false}));
         try {
             const [book, incoming] = await Promise.all(readers.map(reader => this.read(reader)));
-            return await this.combine(book, incoming, selection);
+            const result = await this.combine(book, incoming, selection);
+            console.debug("WebToEpub library merge completed in", Math.round(performance.now() - started), "ms");
+            return result;
         } finally {
             await Promise.all(readers.map(reader => reader.close()));
         }
     }
 
-    static async combine(book, incoming, {urls, chapters}) {
+    static async combine(book, incoming, selection) {
         const {opf, ncx, nav, files} = book;
-        const changes = new Map();
+        const {urls, chapters} = selection ?? {chapters: []};
         const images = new Map();
         const nextIndex = directory => {
             let index = 0;
@@ -65,18 +141,18 @@ class LibraryChapterMerge { // eslint-disable-line no-unused-vars
             const copy = opf.importNode(item, true);
             copy.id = prefix + number;
             copy.setAttribute("href", item.getAttribute("href").replace(/\/\d{4}/, "/" + number));
-            opf.querySelector("manifest").append(copy);
-            const source = incoming.opf.getElementById("id." + item.id);
+            book.manifest.append(copy);
+            const source = incoming.sources.get("id." + item.id);
             if (source) {
                 const clone = opf.importNode(source, true);
                 clone.id = "id." + copy.id;
-                opf.querySelector("metadata").append(clone);
+                book.metadata.append(clone);
             }
             return copy;
         };
-        for (const item of incoming.opf.querySelectorAll("manifest item")) {
+        for (const item of incoming.items.values()) {
             const href = item.getAttribute("href");
-            if (href.startsWith("Images/")) images.set(href, item);
+            if (href?.startsWith("Images/")) images.set(href, item);
         }
 
         // Use the next saved chapter as an insertion anchor for gaps.
@@ -89,10 +165,10 @@ class LibraryChapterMerge { // eslint-disable-line no-unused-vars
         const paths = new Map();
         let added = 0;
         let lastUrl = book.lastUrl;
-        for (const url of urls) {
-            const sections = incoming.chapters.get(url);
+        const groups = selection ? [...urls].map(url => [url, incoming.chapters.get(url)]) : incoming.chapterOrder;
+        for (const [url, sections] of groups) {
             if (!sections) throw new Error("Missing selected chapter in updated EPUB: " + url);
-            const targets = book.chapters.get(url);
+            const targets = selection && book.chapters.get(url);
             if (targets) {
                 // Match multipart chapters in spine order. A single freshly fetched
                 // chapter can refresh every saved copy without adding a spine entry.
@@ -112,14 +188,14 @@ class LibraryChapterMerge { // eslint-disable-line no-unused-vars
                 });
                 continue;
             }
-            const next = before.get(url);
+            const next = selection && before.get(url);
             for (const fresh of sections) {
                 const item = importItem(fresh.item, "xhtml", textIndex++);
                 // The Library also reads the manifest in document order.
                 if (next) next.item.before(item);
                 const ref = opf.importNode(fresh.ref, true);
                 ref.setAttribute("idref", item.id);
-                opf.querySelector("spine").insertBefore(ref, next?.ref ?? null);
+                book.spine.insertBefore(ref, next?.ref ?? null);
                 const href = item.getAttribute("href");
                 paths.set(fresh.href, [href]);
                 this.updateNavigation(book, incoming, fresh.href, href, next?.href, true);
@@ -128,58 +204,79 @@ class LibraryChapterMerge { // eslint-disable-line no-unused-vars
             added++;
         }
 
+        const writer = new zip.ZipWriter(new zip.BlobWriter("application/epub+zip"), {
+            useWebWorkers: false, extendedTimestamp: false
+        });
+        await this.writeMimetype(writer);
+        const updatedPaths = new Set([...paths.values()].flat());
+        for (const [name, entry] of files) {
+            if (name === "mimetype" || ["OEBPS/content.opf", "OEBPS/toc.ncx", "OEBPS/toc.xhtml"].includes(name) ||
+                updatedPaths.has(name.slice(6))) continue;
+            await this.copyEntry(writer, name, entry);
+        }
+
+        const candidates = new Map();
+        for (const item of book.items.values()) {
+            const href = item.getAttribute("href");
+            const entry = href?.startsWith("Images/") && files.get("OEBPS/" + href);
+            if (!entry) continue;
+            const key = this.imageKey(item, book.sources.get("id." + item.id), entry);
+            if (!candidates.has(key)) candidates.set(key, []);
+            candidates.get(key).push(href);
+        }
         const imagePaths = new Map();
+        const linksPattern = /((?:href|src)=["'])(?:\.\.\/)?(Images\/[^"'#]+|Text\/[^"'#]+|[^"'/]+\.xhtml)(?=["'#])/g;
         for (const [src, destinations] of paths) {
             const text = await incoming.files.get("OEBPS/" + src).getData(new zip.TextWriter());
-            const updated = text.replace(/((?:href|src)=["'])(?:\.\.\/)?(Images\/[^"'#]+|Text\/[^"'#]+|[^"'/]+\.xhtml)(?=["'#])/g,
-                (match, attr, href) => {
-                    if (images.has(href)) {
-                        if (!imagePaths.has(href)) {
-                            const copy = importItem(images.get(href), "image", imageIndex++);
-                            const path = copy.getAttribute("href");
-                            imagePaths.set(href, path);
-                            files.set("OEBPS/" + path, incoming.files.get("OEBPS/" + href));
-                        }
-                        return attr + "../" + imagePaths.get(href);
+            for (const [, , href] of text.matchAll(linksPattern)) {
+                if (!images.has(href) || imagePaths.has(href)) continue;
+                const entry = incoming.files.get("OEBPS/" + href);
+                if (!entry) throw new Error("Missing EPUB image: " + href);
+                const item = images.get(href);
+                const key = this.imageKey(item, incoming.sources.get("id." + item.id), entry);
+                for (const candidate of candidates.get(key) ?? []) {
+                    if (await this.sameImage(entry, files.get("OEBPS/" + candidate))) {
+                        imagePaths.set(href, candidate);
+                        break;
                     }
-                    const path = paths.get(href) ?? paths.get("Text/" + href);
-                    return path ? attr + "../" + path[0] : match;
-                });
-            for (const dest of destinations) changes.set("OEBPS/" + dest, updated);
+                }
+                if (!imagePaths.has(href)) {
+                    const copy = importItem(item, "image", imageIndex++);
+                    const path = copy.getAttribute("href");
+                    imagePaths.set(href, path);
+                    files.set("OEBPS/" + path, entry);
+                    await this.copyEntry(writer, "OEBPS/" + path, entry);
+                    if (!candidates.has(key)) candidates.set(key, []);
+                    candidates.get(key).push(path);
+                }
+            }
+            const updated = text.replace(linksPattern, (match, attr, href) => {
+                if (imagePaths.has(href)) return attr + "../" + imagePaths.get(href);
+                const path = paths.get(href) ?? paths.get("Text/" + href);
+                return path ? attr + "../" + path[0] : match;
+            });
+            for (const dest of destinations) await writer.add("OEBPS/" + dest, new zip.TextReader(updated));
         }
         let order = 0;
         for (const point of ncx.querySelectorAll("navPoint")) {
             point.setAttribute("playOrder", ++order);
         }
         const serializer = new XMLSerializer();
-        changes.set("OEBPS/content.opf", serializer.serializeToString(opf));
-        changes.set("OEBPS/toc.ncx", serializer.serializeToString(ncx));
-        if (nav) changes.set("OEBPS/toc.xhtml", serializer.serializeToString(nav));
-        const writer = new zip.ZipWriter(new zip.BlobWriter("application/epub+zip"), {useWebWorkers: false});
-        await writer.add("mimetype", new zip.TextReader("application/epub+zip"), {level: 0});
-        for (const [name, entry] of files) {
-            if (name === "mimetype" || changes.has(name)) continue;
-            const data = await entry.getData(new zip.BlobWriter());
-            await writer.add(name, new zip.BlobReader(data), util.isPrecompressedImageFileName(name) ? {level: 0} : {});
-        }
-        for (const [name, text] of changes) {
-            await writer.add(name, new zip.TextReader(text));
-        }
-        return {blob: await writer.close(), added, lastUrl};
+        await writer.add("OEBPS/content.opf", new zip.TextReader(serializer.serializeToString(opf)));
+        await writer.add("OEBPS/toc.ncx", new zip.TextReader(serializer.serializeToString(ncx)));
+        if (nav) await writer.add("OEBPS/toc.xhtml", new zip.TextReader(serializer.serializeToString(nav)));
+        return {blob: await writer.close(), added, lastUrl, chapterUrls: Library.LibUrlsFromOpf(opf)};
     }
 
     static updateNavigation(book, incoming, src, dest, next, insert) {
-        const find = (doc, tag, attr, path) => [...doc.getElementsByTagName(tag)]
-            .filter(node => node.getAttribute(attr)?.split("#")[0] === path).pop();
-        const pointFor = (doc, path) => find(doc, "content", "src", path)?.parentElement;
-        const fresh = pointFor(incoming.ncx, src);
+        const fresh = incoming.points.get(src)?.parentElement;
         const title = fresh?.querySelector("navLabel text")?.textContent;
-        if (!title) throw new Error("Missing chapter title for " + src);
+        if (title === undefined) throw new Error("Missing chapter title for " + src);
         const {ncx, nav} = book;
         if (!insert) {
-            const label = pointFor(ncx, dest)?.querySelector("navLabel text");
+            const label = book.points.get(dest)?.parentElement?.querySelector("navLabel text");
             if (label) label.textContent = title;
-            const link = nav && find(nav, "a", "href", dest);
+            const link = book.links.get(dest);
             if (link) link.textContent = title;
             return;
         }
@@ -187,7 +284,7 @@ class LibraryChapterMerge { // eslint-disable-line no-unused-vars
         for (const child of point.querySelectorAll("navPoint")) child.remove();
         point.id = "updated-" + dest.slice(5, 9);
         point.querySelector("content").setAttribute("src", dest);
-        const following = next && pointFor(ncx, next);
+        const following = book.points.get(next)?.parentElement;
         if (following) following.before(point);
         else ncx.querySelector("navMap").append(point);
         if (nav) {
@@ -197,7 +294,7 @@ class LibraryChapterMerge { // eslint-disable-line no-unused-vars
             link.setAttribute("href", dest);
             link.textContent = title;
             li.append(link);
-            const after = next && find(nav, "a", "href", next);
+            const after = book.links.get(next);
             if (after) after.parentElement.before(li);
             else nav.querySelector("nav ol").append(li);
         }

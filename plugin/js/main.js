@@ -37,7 +37,7 @@ var main = (function() {
     }
 
     // extract urls from DOM and populate control
-    async function processInitialHtml(url, dom) {
+    async function processInitialHtml(url, dom, libraryBatch) {
         if (setParser(url, dom)) {
             try {
                 userPreferences.addObserver(parser);
@@ -56,6 +56,7 @@ var main = (function() {
                 ErrorLog.showErrorMessage(error);
             }
             try {
+                parser.libraryBatch = libraryBatch;
                 await parser.onLoadFirstPage(url, dom);
             } catch (error) {
                 ErrorLog.showErrorMessage(error);
@@ -174,13 +175,14 @@ var main = (function() {
 
         if ("yes" == libclick.dataset.libclick) {
             if (document.getElementById("chaptersPageInChapterListCheckbox").checked) {
+                if (Library.LibBatchUpdateInProgress) throw new Error(UIText.Error.errorAddToLibraryLibraryAddPageWithChapters);
                 ErrorLog.showErrorMessage(UIText.Error.errorAddToLibraryLibraryAddPageWithChapters);
                 return;
             }
         }
 
         if (!libclick.selection) {
-            ChapterUrlsUI.limitNumOfChapterS(userPreferences.maxChaptersPerEpub.value);
+            ChapterUrlsUI.limitNumOfChapterS(userPreferences.maxChaptersPerEpub.value, parser.libraryBatch && parser.state.webPages);
         }
         ChapterUrlsUI.resetDownloadStateImages();
         ErrorLog.clearHistory();
@@ -188,12 +190,18 @@ var main = (function() {
         main.getPackEpubButton().disabled = true;
         replaceLibAddToLibrary();
         parser.onStartCollecting();
+        const timings = parser.timings = {fetch: 0, parse: 0, images: 0};
+        const started = performance.now();
         await parser.fetchContent();
+        const fetched = performance.now();
+        timings.downloadIncludingDelays = fetched - started;
         if (libclick.selection && (util.getSleepController().signal.aborted ||
             libclick.selection.chapters.some(c => libclick.selection.urls.has(c.sourceUrl) && (c.error || !c.isIncludeable)))) {
             throw new Error("Chapter update incomplete. The saved book was left unchanged.");
         }
         let content = await packEpub(metaInfo);
+        timings.pack = performance.now() - fetched;
+        console.debug("WebToEpub timings (ms)", timings);
         // Enable button here.  If user cancels save dialog
         // the promise never returns
         window.workInProgress = false;
@@ -345,13 +353,13 @@ var main = (function() {
         return hasCurrentTab;
     }
 
-    async function populateControlsWithDom(url, dom) {
+    async function populateControlsWithDom(url, dom, libraryBatch = false) {
         initialWebPage = dom;
         setUiFieldToValue("startingUrlInput", url);
 
         // set the base tag, in case server did not supply it 
         util.setBaseTag(url, initialWebPage);
-        await processInitialHtml(url, initialWebPage);
+        await processInitialHtml(url, initialWebPage, libraryBatch);
         if (document.getElementById("autosearchmetadataCheckbox").checked == true) {
             await autosearchadditionalmetadata();
         }
@@ -457,7 +465,7 @@ var main = (function() {
         getLoadAndAnalyseButton().disabled = true;
         try {
             let xhr = await HttpClient.wrapFetch(url);
-            await populateControlsWithDom(url, xhr.responseXML);
+            await populateControlsWithDom(url, xhr.responseXML, this?.dataset?.libclick === "yes");
             getLoadAndAnalyseButton().disabled = false;
         } catch (error) {
             getLoadAndAnalyseButton().disabled = false;
@@ -619,7 +627,16 @@ var main = (function() {
         document.getElementById("hiddenBibButton").onclick = onLibraryClick;
         document.getElementById("ShowMoreMetadataOptionsCheckbox").addEventListener("change", () => onShowMoreMetadataOptionsClick());
         document.getElementById("LibShowAdvancedOptionsCheckbox").addEventListener("change", () => Library.LibRenderSavedEpubs());
-        document.getElementById("LibAddToLibrary").addEventListener("click", fetchContentAndPackEpub);
+        document.getElementById("LibAddToLibrary").addEventListener("click", async function() {
+            try {
+                await fetchContentAndPackEpub.call(this);
+            } catch (error) {
+                window.workInProgress = false;
+                getPackEpubButton().disabled = false;
+                if (this.hidden) replaceLibAddToLibrary();
+                ErrorLog.showErrorMessage(error);
+            }
+        });
         document.getElementById("LibChooseBeforeAdd").addEventListener("click", chooseChaptersBeforeAdd);
         document.getElementById("LibPauseToLibrary").addEventListener("click", pauseToLibrary);
         document.getElementById("seriesIndexInput").addEventListener("beforeinput", (event) => seriesIndexInpuValidator(event));

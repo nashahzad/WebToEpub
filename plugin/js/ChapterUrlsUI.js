@@ -57,6 +57,7 @@ class ChapterUrlsUI {
     }
 
     showTocProgress(chapters) {
+        if (this.parser?.libraryBatch) return;
         let linksTable = ChapterUrlsUI.getChapterUrlsTable();
         chapters.forEach((chapter) => {
             let row = document.createElement("tr");
@@ -127,16 +128,18 @@ class ChapterUrlsUI {
         util.removeElements([...ChapterUrlsUI.getRangeEndChapterSelect().options]);
     }
 
-    static limitNumOfChapterS(maxChapters) {
+    static limitNumOfChapterS(maxChapters, batchPages) {
         let max = util.isNullOrEmpty(maxChapters) ? 10000 : parseInt(maxChapters.replace(",", ""));
-        let selectedRows = [...ChapterUrlsUI.getChapterUrlsTable().querySelectorAll("[type='checkbox'")]
-            .filter(c => c.checked)
-            .map(c => c.parentElement.parentElement);
+        let selectedRows = batchPages ? [...batchPages.values()].filter(c => c.isIncludeable)
+            : [...ChapterUrlsUI.getChapterUrlsTable().querySelectorAll("[type='checkbox'")]
+                .filter(c => c.checked)
+                .map(c => c.parentElement.parentElement);
         if (max< selectedRows.length ) {
             let message = UIText.Chapter.maxChaptersSelected(selectedRows.length, max);
             if (confirm(message) === false) {
                 for (let row of selectedRows.slice(max)) {
-                    ChapterUrlsUI.setRowCheckboxState(row, false);
+                    if (batchPages) row.isIncludeable = false;
+                    else ChapterUrlsUI.setRowCheckboxState(row, false);
                 }
             }
         }
